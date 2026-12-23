@@ -4,7 +4,15 @@
   "name": "Kubernetes Explorer",
   "id": "bananaops-kubernetesexplorer-app",
   "info": {
-    "keywords": ["app", "kubernetes", "k8s", "topology", "cluster", "prometheus", "loki"],
+    "keywords": [
+      "app",
+      "kubernetes",
+      "k8s",
+      "topology",
+      "cluster",
+      "prometheus",
+      "loki"
+    ],
     "description": "Visual Kubernetes explorer for Grafana: cluster overview, honeycomb maps, topology and drill-down built from kube-state-metrics, cAdvisor and Loki.",
     "author": {
       "name": "Bananaops"
@@ -13,7 +21,24 @@
       "small": "img/logo.svg",
       "large": "img/logo.svg"
     },
-    "screenshots": [],
+    "screenshots": [
+      {
+        "name": "Overview",
+        "path": "img/screenshots/overview.png"
+      },
+      {
+        "name": "Cluster map",
+        "path": "img/screenshots/cluster-map.png"
+      },
+      {
+        "name": "Topology",
+        "path": "img/screenshots/topology.png"
+      },
+      {
+        "name": "Pod metrics",
+        "path": "img/screenshots/pod-metrics.png"
+      }
+    ],
     "version": "%VERSION%",
     "updated": "%TODAY%",
     "links": [

@@ -79,5 +79,9 @@
     "react-router-dom": "^6.22.0",
     "rxjs": "7.8.2"
   },
-  "packageManager": "npm@11.19.0"
+  "packageManager": "npm@11.19.0",
+  "overrides": {
+    "jsdom": "^31.3.0",
+    "parse5": "^8.1.1"
+  }
 }
