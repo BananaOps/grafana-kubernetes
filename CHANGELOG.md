@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0 (Unreleased)
+## 0.1.0 (2026-12-23)
 
-Initial release:
+First preview release:
 
 - Overview, Cluster map (pods / nodes honeycomb), Topology (ingress → service → workload → pods) and Explorer pages
 - Detail drawer for pods, nodes, workloads, services and ingresses with metrics, logs and events
