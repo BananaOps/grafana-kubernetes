@@ -1,29 +1,139 @@
-# This GitHub Action automates the process of building Grafana plugins.
-# (For more information, see https://github.com/grafana/plugin-actions/blob/main/build-plugin/README.md)
+# Builds the plugin on version tags and publishes it as a draft GitHub release.
+#
+# Release a new version:
+#   npm version <major|minor|patch>   # bumps package.json and creates the vX.Y.Z tag
+#   git push --follow-tags
+#
+# The plugin is unsigned unless the GRAFANA_ACCESS_POLICY_TOKEN secret is set
+# (see https://grafana.com/developers/plugin-tools/publish-a-plugin/sign-a-plugin).
+# GRAFANA_SIGN_ROOT_URLS (repository variable) enables a private signature for the given Grafana URLs.
 name: Release
 
 on:
   push:
     tags:
-      - 'v*' # Run workflow on version tags, e.g. v1.0.0.
+      - 'v*'
 
-permissions: read-all
+permissions:
+  contents: read
 
 jobs:
   release:
-    permissions:
-      contents: write
+    name: Build and draft release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release
+      id-token: write # build provenance attestation
+      attestations: write
+    env:
+      GRAFANA_ACCESS_POLICY_TOKEN: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN }}
+      SIGN_ROOT_URLS: ${{ vars.GRAFANA_SIGN_ROOT_URLS }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: grafana/plugin-actions/build-plugin@build-plugin/v2.0.0
-        # Uncomment to enable plugin signing
-        # (For more info on how to generate the access policy token see https://grafana.com/developers/plugin-tools/publish-a-plugin/sign-a-plugin#generate-an-access-policy-token)
-        #with:
-        # Make sure to save the token in your repository secrets
-        #policy_token: $
-        # Usage of GRAFANA_API_KEY is deprecated, prefer `policy_token` option above
-        #grafana_token: $
+      - name: Setup Node.js environment
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check that the tag matches package.json
+        run: |
+          VERSION="$(jq -r .version package.json)"
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${VERSION}"
+            exit 1
+          fi
+
+      - name: Check types
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm run test:ci
+      - name: Build
+        run: npm run build
+
+      - name: Sign plugin
+        if: ${{ env.GRAFANA_ACCESS_POLICY_TOKEN != '' }}
+        run: |
+          if [ -n "${SIGN_ROOT_URLS}" ]; then
+            npm run sign -- --rootUrls "${SIGN_ROOT_URLS}"
+          else
+            npm run sign
+          fi
+
+      - name: Package
+        id: package
+        run: |
+          PLUGIN_ID="$(jq -r .id dist/plugin.json)"
+          VERSION="$(jq -r .info.version dist/plugin.json)"
+          ARCHIVE="${PLUGIN_ID}-${VERSION}.zip"
+          mv dist "${PLUGIN_ID}"
+          zip -qr "${ARCHIVE}" "${PLUGIN_ID}"
+          sha1sum "${ARCHIVE}" | cut -d' ' -f1 > "${ARCHIVE}.sha1"
+          echo "plugin-id=${PLUGIN_ID}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "archive=${ARCHIVE}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate plugin.json
+        run: |
+          docker run --pull=always -v "$PWD/${ARCHIVE}:/archive.zip" \
+            grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+
+      - name: Build provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.archive }}
+
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+          PLUGIN_ID: ${{ steps.package.outputs.plugin-id }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          REPO: ${{ github.repository }}
+          SIGNED: ${{ env.GRAFANA_ACCESS_POLICY_TOKEN != '' }}
+        run: |
+          # Section "## <version>" of the changelog, up to the next "## " heading.
+          awk -v v="## ${VERSION}" 'index($0, v) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          URL="https://github.com/${REPO}/releases/download/v${VERSION}/${ARCHIVE}"
+          {
+            echo
+            echo "## Install"
+            echo
+            echo '```bash'
+            echo "grafana cli --pluginUrl ${URL} plugins install ${PLUGIN_ID}"
+            echo '```'
+            echo
+            echo "Grafana Helm chart:"
+            echo
+            echo '```yaml'
+            echo "plugins:"
+            echo "  - ${URL};${PLUGIN_ID}"
+            if [ "${SIGNED}" != "true" ]; then
+              echo "grafana.ini:"
+              echo "  plugins:"
+              echo "    allow_loading_unsigned_plugins: ${PLUGIN_ID}"
+            fi
+            echo '```'
+          } >> notes.md
+          if [ "${SIGNED}" != "true" ]; then
+            printf '\n> This build is **unsigned**: allow it with `allow_loading_unsigned_plugins = %s`.\n' "${PLUGIN_ID}" >> notes.md
+          fi
+          cat notes.md
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" "${ARCHIVE}" "${ARCHIVE}.sha1" \
+            --draft --verify-tag --title "${GITHUB_REF_NAME}" --notes-file notes.md \
+            $([[ "${GITHUB_REF_NAME}" == v0.* || "${GITHUB_REF_NAME}" == *-* ]] && echo --prerelease)
