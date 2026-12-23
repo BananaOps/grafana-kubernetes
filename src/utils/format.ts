@@ -50,7 +50,23 @@ export function formatAgo(ts: number): string {
   if (s < 3600) {
     return `${Math.round(s / 60)}m ago`;
   }
-  return `${Math.round(s / 3600)}h ago`;
+  return `${formatDuration(s * 1000)} ago`;
+}
+
+/** 90e3 -> "2m", 5400e3 -> "1h 30m", 3 days -> "3d" */
+export function formatDuration(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60e3));
+  if (m < 1) {
+    return `${Math.max(0, Math.round(ms / 1000))}s`;
+  }
+  if (m < 60) {
+    return `${m}m`;
+  }
+  const h = Math.floor(m / 60);
+  if (h < 48) {
+    return m % 60 && h < 10 ? `${h}h ${m % 60}m` : `${h}h`;
+  }
+  return `${Math.round(h / 24)}d`;
 }
 
 /** "ip-10-0-1-21.eu-west-1.compute.internal" -> "ip-10-0-1-21" */

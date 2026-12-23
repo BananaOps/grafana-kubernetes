@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
+import { RADIUS } from '../Common/tokens';
 import { Drawer, Icon, Tab, TabsBar, useStyles2, useTheme2 } from '@grafana/ui';
 import { useCluster } from '../../hooks/useCluster';
 import { ClusterSnapshot, IngressInfo, NodeInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../../types';
@@ -13,8 +14,9 @@ import { podColor, PodTooltip } from '../Map/mapping';
 import { testIds } from '../testIds';
 import { Charts } from './Charts';
 import { EventsView, LogsView } from './Logs';
+import { TimelineView } from './Timeline';
 
-type TabId = 'overview' | 'metrics' | 'logs' | 'events';
+type TabId = 'overview' | 'timeline' | 'metrics' | 'logs' | 'events';
 
 /** Side panel with everything known about the selected object. */
 export function DetailDrawer() {
@@ -51,6 +53,9 @@ function DrawerContent({ snapshot, type, id }: { snapshot: ClusterSnapshot; type
   }
 
   const tabs: Array<[TabId, string]> = [['overview', 'Overview']];
+  if (resolved.type === 'pod' || resolved.type === 'workload') {
+    tabs.push(['timeline', 'Timeline']);
+  }
   if (resolved.type === 'pod' || resolved.type === 'node' || resolved.type === 'workload') {
     tabs.push(['metrics', 'Metrics']);
   }
@@ -77,6 +82,10 @@ function DrawerContent({ snapshot, type, id }: { snapshot: ClusterSnapshot; type
           <Subtitle r={resolved} />
         </div>
         {tab === 'overview' && <OverviewTab r={resolved} snap={snapshot} />}
+        {tab === 'timeline' && resolved.type === 'pod' && <TimelineView subject={{ type: 'pod', pod: resolved.obj }} />}
+        {tab === 'timeline' && resolved.type === 'workload' && (
+          <TimelineView subject={{ type: 'workload', workload: resolved.obj }} />
+        )}
         {tab === 'metrics' && resolved.type === 'pod' && <Charts target={{ type: 'pod', pod: resolved.obj }} />}
         {tab === 'metrics' && resolved.type === 'node' && <Charts target={{ type: 'node', node: resolved.obj.name }} />}
         {tab === 'metrics' && resolved.type === 'workload' && (
@@ -541,12 +550,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
     alignItems: 'center',
     gap: theme.spacing(1),
     padding: theme.spacing(0.5, 1),
-    borderRadius: theme.shape.radius.default,
+    borderRadius: RADIUS,
     cursor: 'pointer',
     '&:hover': { background: theme.colors.action.hover },
     '&:focus-visible': { outline: `2px solid ${theme.colors.primary.main}` },
   }),
   placement: css({ display: 'flex', flexDirection: 'column' }),
   dots: css({ display: 'inline-flex', gap: 3, marginLeft: 'auto' }),
-  dot: css({ width: 10, height: 10, borderRadius: 2 }),
+  dot: css({ width: 10, height: 10, borderRadius: RADIUS }),
 });

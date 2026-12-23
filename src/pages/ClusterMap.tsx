@@ -3,21 +3,31 @@ import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { InlineField, RadioButtonGroup, useStyles2, useTheme2 } from '@grafana/ui';
 import { ClusterPage } from '../components/Common/ClusterPage';
-import { HealthDot, KindTag, UsageBar } from '../components/Common/Common';
+import { HealthDot, KindTag, MiniBar } from '../components/Common/Common';
+import { RADIUS as CORNER } from '../components/Common/tokens';
 import { HexGroup, HexMap } from '../components/Map/HexMap';
-import { COLOR_BY_OPTIONS, ColorBy, nodeColor, NodeTooltip, podColor, PodTooltip } from '../components/Map/mapping';
+import {
+  cellStyle,
+  COLOR_BY_OPTIONS,
+  ColorBy,
+  nodeColor,
+  NodeTooltip,
+  nodeRatio,
+  podColor,
+  PodTooltip,
+} from '../components/Map/mapping';
 import { useCluster } from '../hooks/useCluster';
 import { workloadKey, worstHealth } from '../api/snapshot';
 import { ClusterSnapshot, Health, NodeInfo } from '../types';
-import { HEAT_LEGEND, HEALTH_LABEL, healthColor } from '../utils/colors';
-import { formatBytes, formatCores, shortNode } from '../utils/format';
+import { HEAT_LEGEND, HEALTH_LABEL } from '../utils/colors';
+import { formatBytes, formatCores, ratio, shortNode } from '../utils/format';
 import { testIds } from '../components/testIds';
 
 type Show = 'pods' | 'nodes';
 type GroupBy = 'node' | 'namespace' | 'workload' | 'zone' | 'pool' | 'none';
 type Size = 'sm' | 'md' | 'lg';
 
-const RADIUS: Record<Size, number> = { sm: 8, md: 11, lg: 20 };
+const RADIUS: Record<Size, number> = { sm: 8, md: 13, lg: 20 };
 
 export default function ClusterMap() {
   const [show, setShow] = useState<Show>('pods');
@@ -144,9 +154,9 @@ function PodMap({
           .sort((a, b) => order[a.health] - order[b.health] || a.name.localeCompare(b.name))
           .map((p) => ({
             id: p.id,
-            color: podColor(theme, p, colorBy),
+            ...cellStyle(theme, podColor(theme, p, colorBy), p.health, colorBy),
             tooltip: <PodTooltip pod={p} />,
-            outline: selection?.type === 'pod' && selection.id === p.id ? theme.colors.text.maxContrast : undefined,
+            selected: selection?.type === 'pod' && selection.id === p.id,
             onClick: () => select({ type: 'pod', id: p.id }),
           }));
         const health = worstHealth(...pods.map((p) => p.health));
@@ -155,10 +165,11 @@ function PodMap({
           if (!key) {
             return {
               key: '__unscheduled',
-              sortKey: '0',
-              title: 'Unscheduled (Pending)',
+              sortKey: '2',
+              title: 'Unscheduled',
+              aside: podCount(pods.length),
+              subtitle: 'Waiting for an available node',
               items,
-              borderColor: theme.visualization.getColorByName('orange'),
             };
           }
           return {
@@ -166,12 +177,13 @@ function PodMap({
             sortKey: `1${key}`,
             title: (
               <>
-                {n && <HealthDot health={n.health} />} {shortNode(key)}
+                {n && n.health !== 'ok' && <HealthDot health={n.health} />} {shortNode(key)}
               </>
             ),
+            aside: podCount(pods.length),
             subtitle: n ? [n.instanceType, n.zone, n.pool].filter(Boolean).join(' · ') || n.internalIp : undefined,
             header: n ? <NodeBars node={n} /> : undefined,
-            borderColor: n ? healthColor(theme, n.health) : undefined,
+            emptyText: 'No pods on this node',
             items,
             onTitleClick: () => select({ type: 'node', id: key }),
           };
@@ -186,7 +198,8 @@ function PodMap({
                 <HealthDot health={health} /> <KindTag kind={kind as any} /> {name}
               </>
             ),
-            subtitle: `${ns} · ${pods.length} pod(s)`,
+            aside: podCount(pods.length),
+            subtitle: ns,
             items,
             onTitleClick: () => select({ type: 'workload', id: key }),
           };
@@ -199,7 +212,8 @@ function PodMap({
               <HealthDot health={health} /> {key || (groupBy === 'zone' ? 'No zone' : 'All pods')}
             </>
           ),
-          subtitle: `${pods.length} pod(s) · ${formatCores(pods.reduce((a, p) => a + (p.usage.cpu ?? 0), 0))} CPU · ${formatBytes(
+          aside: podCount(pods.length),
+          subtitle: `${formatCores(pods.reduce((a, p) => a + (p.usage.cpu ?? 0), 0))} CPU · ${formatBytes(
             pods.reduce((a, p) => a + (p.usage.memory ?? 0), 0)
           )}`,
           items,
@@ -239,37 +253,40 @@ function NodeMap({
             <HealthDot health={worstHealth(...nodes.map((n) => n.health))} /> {key}
           </>
         ),
-        subtitle: `${nodes.length} node(s) · ${formatCores(nodes.reduce((a, n) => a + (n.allocatable.cpu ?? 0), 0))} CPU · ${formatBytes(
+        aside: `${nodes.length} node${nodes.length > 1 ? 's' : ''}`,
+        subtitle: `${formatCores(nodes.reduce((a, n) => a + (n.allocatable.cpu ?? 0), 0))} CPU · ${formatBytes(
           nodes.reduce((a, n) => a + (n.allocatable.memory ?? 0), 0)
         )}`,
         items: nodes.map((n) => ({
           id: n.name,
-          color: nodeColor(theme, n, colorBy),
+          ...cellStyle(theme, nodeColor(theme, n, colorBy), n.health, colorBy),
           label: String(n.podCount),
           tooltip: <NodeTooltip node={n} />,
           onClick: () => select({ type: 'node', id: n.name }),
         })),
       }));
   }, [snap, groupBy, colorBy, theme, select]);
-  return <HexMap groups={groups} radius={radius} minCols={3} />;
+  return <HexMap groups={groups} radius={radius} />;
+}
+
+function podCount(n: number) {
+  return `${n} pod${n > 1 ? 's' : ''}`;
 }
 
 function NodeBars({ node }: { node: NodeInfo }) {
   return (
     <>
-      <UsageBar
+      <MiniBar
         label="CPU"
-        used={node.usage.cpu}
-        requested={node.requests.cpu}
-        capacity={node.allocatable.cpu}
-        format={formatCores}
+        ratio={nodeRatio(node, 'cpu')}
+        marker={ratio(node.requests.cpu, node.allocatable.cpu)}
+        title={`CPU ${formatCores(node.usage.cpu)} used, ${formatCores(node.requests.cpu)} requested, ${formatCores(node.allocatable.cpu)} allocatable`}
       />
-      <UsageBar
+      <MiniBar
         label="Memory"
-        used={node.usage.memory}
-        requested={node.requests.memory}
-        capacity={node.allocatable.memory}
-        format={formatBytes}
+        ratio={nodeRatio(node, 'memory')}
+        marker={ratio(node.requests.memory, node.allocatable.memory)}
+        title={`Memory ${formatBytes(node.usage.memory)} used, ${formatBytes(node.requests.memory)} requested, ${formatBytes(node.allocatable.memory)} allocatable`}
       />
     </>
   );
@@ -279,24 +296,28 @@ function Legend({ colorBy }: { colorBy: ColorBy }) {
   const theme = useTheme2();
   const s = useStyles2(getStyles);
   const entries: Array<[string, string]> =
-    colorBy === 'health'
-      ? (['ok', 'warning', 'critical', 'unknown'] as Health[]).map((h) => [HEALTH_LABEL[h], healthColor(theme, h)])
-      : colorBy === 'restarts'
-        ? [
-            ['0', theme.visualization.getColorByName('green')],
-            ['some', theme.visualization.getColorByName('yellow')],
-            ['many', theme.visualization.getColorByName('red')],
-          ]
-        : HEAT_LEGEND.map(([l, c]) => [l, theme.visualization.getColorByName(c)]);
+    colorBy === 'restarts'
+      ? [
+          ['0', theme.visualization.getColorByName('green')],
+          ['some', theme.visualization.getColorByName('yellow')],
+          ['many', theme.visualization.getColorByName('red')],
+        ]
+      : HEAT_LEGEND.map(([l, c]) => [l, theme.visualization.getColorByName(c)]);
   return (
     <div className={s.legend}>
       {colorBy === 'cpu' && <span>CPU usage / limit (or request)</span>}
       {colorBy === 'memory' && <span>Memory usage / limit (or request)</span>}
-      {entries.map(([label, color]) => (
-        <span key={label} className={s.legendItem}>
-          <span className={s.swatch} style={{ background: color }} /> {label}
-        </span>
-      ))}
+      {colorBy === 'health'
+        ? (['ok', 'warning', 'critical', 'unknown'] as Health[]).map((h) => (
+            <span key={h} className={s.legendItem}>
+              <HealthDot health={h} size={14} /> {HEALTH_LABEL[h]}
+            </span>
+          ))
+        : entries.map(([label, color]) => (
+            <span key={label} className={s.legendItem}>
+              <span className={s.swatch} style={{ background: color }} /> {label}
+            </span>
+          ))}
       <span className={s.hint}>Click a cell for details · the bar marker shows requests</span>
     </div>
   );
@@ -313,6 +334,6 @@ const getStyles = (theme: GrafanaTheme2) => ({
     fontSize: theme.typography.bodySmall.fontSize,
   }),
   legendItem: css({ display: 'inline-flex', alignItems: 'center', gap: 6 }),
-  swatch: css({ width: 12, height: 12, borderRadius: 2, display: 'inline-block' }),
+  swatch: css({ width: 12, height: 12, borderRadius: CORNER, display: 'inline-block' }),
   hint: css({ marginLeft: 'auto' }),
 });

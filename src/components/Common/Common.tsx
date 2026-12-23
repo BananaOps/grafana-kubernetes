@@ -3,46 +3,57 @@ import { css, cx } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { Health, WorkloadKind } from '../../types';
-import { HEALTH_LABEL, healthColor, heatColor } from '../../utils/colors';
+import { HEALTH_LABEL } from '../../utils/colors';
+import { barColor, barTrack, healthStyle, panel, RADIUS } from './tokens';
 import { formatPct } from '../../utils/format';
 
-export function HealthDot({ health, size = 10, title }: { health: Health; size?: number; title?: string }) {
+/**
+ * Status icon: a hexagon (the shape of pods on the maps) carrying a symbol,
+ * so that the status can be told apart without relying on color.
+ */
+export function HealthDot({ health, size = 14, title }: { health: Health; size?: number; title?: string }) {
   const theme = useTheme2();
+  const st = healthStyle(theme, health);
+  const label = title ?? HEALTH_LABEL[health];
   return (
-    <span
-      title={title ?? HEALTH_LABEL[health]}
-      aria-label={HEALTH_LABEL[health]}
-      className={css({
-        display: 'inline-block',
-        flexShrink: 0,
-        width: size,
-        height: size,
-        borderRadius: '50%',
-        background: healthColor(theme, health),
-        boxShadow: health === 'critical' ? `0 0 0 3px ${theme.colors.error.transparent}` : undefined,
-      })}
-    />
+    <svg
+      width={size}
+      height={Math.round(size * 1.13)}
+      viewBox="0 0 30 34"
+      role="img"
+      aria-label={label}
+      className={css({ flexShrink: 0, display: 'inline-block', verticalAlign: 'middle' })}
+    >
+      <title>{label}</title>
+      <polygon
+        points="15,2 27.5,9.5 27.5,24.5 15,32 2.5,24.5 2.5,9.5"
+        fill={st.fill}
+        stroke={st.stroke}
+        strokeWidth={2.5}
+        strokeLinejoin="round"
+      />
+      {st.glyph && size >= 12 && (
+        <text x="15" y="23" textAnchor="middle" fontSize="18" fontWeight="700" fill={st.glyphColor}>
+          {st.glyph}
+        </text>
+      )}
+    </svg>
   );
 }
 
 export function HealthPill({ health, text }: { health: Health; text?: string }) {
   const theme = useTheme2();
-  const color = healthColor(theme, health);
   return (
     <span
       className={css({
         display: 'inline-flex',
         alignItems: 'center',
         gap: 6,
-        padding: '1px 8px',
-        borderRadius: 10,
-        fontSize: theme.typography.bodySmall.fontSize,
-        border: `1px solid ${color}`,
-        color: theme.colors.text.primary,
+        color: health === 'ok' || health === 'unknown' ? theme.colors.text.primary : healthStyle(theme, health).text,
         whiteSpace: 'nowrap',
       })}
     >
-      <HealthDot health={health} size={8} />
+      <HealthDot health={health} size={13} />
       {text ?? HEALTH_LABEL[health]}
     </span>
   );
@@ -106,7 +117,7 @@ export function UsageBar({
         <div className={s.usageTrack}>
           <div
             className={s.usageFill}
-            style={{ width: `${Math.min(100, (r ?? 0) * 100)}%`, background: heatColor(theme, r) }}
+            style={{ width: `${Math.min(100, (r ?? 0) * 100)}%`, background: barColor(theme, r) }}
           />
           {rq !== undefined && <div className={s.usageReq} style={{ left: `${Math.min(100, rq * 100)}%` }} />}
         </div>
@@ -118,31 +129,88 @@ export function UsageBar({
   );
 }
 
+/**
+ * Compact usage meter: label and percentage on one line, a thin bar below,
+ * optional marker for requests.
+ */
+export function MiniBar({
+  label,
+  ratio: r,
+  marker,
+  title,
+}: {
+  label: string;
+  ratio?: number;
+  marker?: number;
+  title?: string;
+}) {
+  const theme = useTheme2();
+  const s = useStyles2(getStyles);
+  return (
+    <div className={s.mini} title={title}>
+      <div className={s.miniHead}>
+        <span>{label}</span>
+        <span>{formatPct(r)}</span>
+      </div>
+      <div className={s.miniTrack}>
+        <div style={{ width: `${Math.min(100, (r ?? 0) * 100)}%`, background: barColor(theme, r) }} />
+        {marker !== undefined && <span className={s.miniMarker} style={{ left: `${Math.min(100, marker * 100)}%` }} />}
+      </div>
+    </div>
+  );
+}
+
+/** Row of key figures sharing one frame, separated by thin dividers. */
+export function StatStrip({ children }: { children: React.ReactNode }) {
+  const s = useStyles2(getStyles);
+  return <div className={s.strip}>{children}</div>;
+}
+
 export function Stat({
   title,
   value,
+  total,
+  unit,
   sub,
-  health,
+  tone,
+  bar,
   onClick,
 }: {
   title: string;
   value: React.ReactNode;
+  /** Shown after the value, smaller: "83 / 85" */
+  total?: React.ReactNode;
+  unit?: React.ReactNode;
   sub?: React.ReactNode;
-  health?: Health;
+  /** Colors the sub line */
+  tone?: Health;
+  /** Usage ratio drawn as a bar under the value */
+  bar?: number;
   onClick?: () => void;
 }) {
   const s = useStyles2(getStyles);
   const theme = useTheme2();
   return (
-    <div
-      className={cx(s.stat, onClick && s.clickable)}
-      style={health ? { borderTop: `3px solid ${healthColor(theme, health)}` } : undefined}
-      onClick={onClick}
-      role={onClick ? 'button' : undefined}
-    >
+    <div className={cx(s.stat, onClick && s.clickable)} onClick={onClick} role={onClick ? 'button' : undefined}>
       <div className={s.statTitle}>{title}</div>
-      <div className={s.statValue}>{value}</div>
-      {sub && <div className={s.statSub}>{sub}</div>}
+      <div className={s.statValue}>
+        {value}
+        {total !== undefined && <span className={s.statTotal}> / {total}</span>}
+        {unit && <span className={s.statUnit}>{unit}</span>}
+      </div>
+      {bar !== undefined && (
+        <div className={s.miniTrack}>
+          <div style={{ width: `${Math.min(100, bar * 100)}%`, background: barColor(theme, bar) }} />
+        </div>
+      )}
+      {sub && (
+        <div
+          className={s.statSub}
+          style={tone && tone !== 'ok' && tone !== 'unknown' ? { color: healthStyle(theme, tone).text } : undefined}
+        >
+          {sub}
+        </div>
+      )}
     </div>
   );
 }
@@ -190,7 +258,7 @@ export const getStyles = (theme: GrafanaTheme2) => ({
     fontSize: 10,
     lineHeight: '16px',
     padding: '0 5px',
-    borderRadius: theme.shape.radius.default,
+    borderRadius: RADIUS,
     background: theme.colors.background.secondary,
     border: `1px solid ${theme.colors.border.weak}`,
     color: theme.colors.text.secondary,
@@ -201,53 +269,90 @@ export const getStyles = (theme: GrafanaTheme2) => ({
     display: 'grid',
     gridTemplateColumns: 'auto 1fr auto',
     alignItems: 'center',
-    gap: theme.spacing(1),
+    gap: theme.spacing(1.5),
     fontSize: theme.typography.bodySmall.fontSize,
   }),
   usageLabel: css({ color: theme.colors.text.secondary, minWidth: 52 }),
   usageTrack: css({
     position: 'relative',
-    height: 8,
-    borderRadius: 4,
-    background: theme.colors.background.canvas,
-    border: `1px solid ${theme.colors.border.weak}`,
-    overflow: 'visible',
+    height: 5,
+    borderRadius: RADIUS,
+    background: barTrack(theme),
     minWidth: 60,
   }),
-  usageFill: css({ height: '100%', borderRadius: 4 }),
+  usageFill: css({ height: '100%', borderRadius: RADIUS }),
   usageReq: css({
+    position: 'absolute',
+    top: -4,
+    bottom: -4,
+    width: 2,
+    background: theme.colors.text.primary,
+  }),
+  usageValue: css({ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }),
+  dim: css({ color: theme.colors.text.secondary }),
+  mini: css({ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }),
+  miniHead: css({
+    display: 'flex',
+    justifyContent: 'space-between',
+    gap: theme.spacing(1),
+    fontSize: theme.typography.bodySmall.fontSize,
+    color: theme.colors.text.secondary,
+    'span:last-child': { color: theme.colors.text.primary, fontVariantNumeric: 'tabular-nums' },
+  }),
+  miniTrack: css({
+    position: 'relative',
+    height: 5,
+    borderRadius: RADIUS,
+    background: barTrack(theme),
+    div: { height: '100%', borderRadius: RADIUS },
+  }),
+  miniMarker: css({
     position: 'absolute',
     top: -3,
     bottom: -3,
     width: 2,
     background: theme.colors.text.primary,
-    opacity: 0.7,
   }),
-  usageValue: css({ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }),
-  dim: css({ color: theme.colors.text.secondary }),
+  strip: css({
+    ...panel(theme),
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+    overflow: 'hidden',
+  }),
   stat: css({
-    background: theme.colors.background.primary,
-    border: `1px solid ${theme.colors.border.weak}`,
-    borderRadius: theme.shape.radius.default,
-    padding: theme.spacing(1.5, 2),
-    minWidth: 150,
-    flex: '1 1 150px',
+    padding: theme.spacing(2, 2.25),
+    display: 'flex',
+    flexDirection: 'column',
+    gap: theme.spacing(0.75),
+    minWidth: 0,
+    // Dividers between cells, also when the strip wraps.
+    boxShadow: `-1px 0 0 ${theme.colors.border.weak}, 0 -1px 0 ${theme.colors.border.weak}`,
   }),
   clickable: css({
     cursor: 'pointer',
     '&:hover': { background: theme.colors.action.hover },
   }),
-  statTitle: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize }),
+  statTitle: css({ color: theme.colors.text.secondary }),
   statValue: css({
-    fontSize: theme.typography.h2.fontSize,
+    fontSize: 26,
     fontWeight: theme.typography.fontWeightMedium,
-    lineHeight: 1.3,
+    lineHeight: 1.15,
+    fontVariantNumeric: 'tabular-nums',
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    columnGap: 4,
+  }),
+  statTotal: css({ fontSize: theme.typography.body.fontSize, color: theme.colors.text.secondary, fontWeight: 400 }),
+  statUnit: css({
+    fontSize: theme.typography.bodySmall.fontSize,
+    color: theme.colors.text.secondary,
+    marginLeft: 4,
+    whiteSpace: 'nowrap',
   }),
   statSub: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize }),
   section: css({
-    background: theme.colors.background.primary,
-    border: `1px solid ${theme.colors.border.weak}`,
-    borderRadius: theme.shape.radius.default,
+    ...panel(theme),
     padding: theme.spacing(2),
     minWidth: 0,
   }),
@@ -258,14 +363,21 @@ export const getStyles = (theme: GrafanaTheme2) => ({
     gap: theme.spacing(1),
     marginBottom: theme.spacing(1.5),
     flexWrap: 'wrap',
+    minHeight: 32,
   }),
-  sectionTitle: css({ margin: 0, fontSize: theme.typography.h5.fontSize }),
+  sectionTitle: css({
+    margin: 0,
+    fontSize: 15,
+    fontWeight: theme.typography.fontWeightMedium,
+    display: 'flex',
+    alignItems: 'center',
+    gap: theme.spacing(1),
+  }),
   kv: css({
     display: 'grid',
     gridTemplateColumns: 'max-content 1fr',
-    gap: theme.spacing(0.5, 2),
+    gap: theme.spacing(0.75, 3),
     margin: 0,
-    fontSize: theme.typography.bodySmall.fontSize,
     dt: { color: theme.colors.text.secondary },
     dd: { margin: 0, wordBreak: 'break-all' },
   }),

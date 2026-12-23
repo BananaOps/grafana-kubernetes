@@ -119,6 +119,33 @@ export async function promRange(
   return dsQuery(queries, String(range.from), String(range.to));
 }
 
+/** Converts range query frames to plain series, grouped by refId. */
+export function framesToSeries(
+  frames: DataFrame[]
+): Record<string, Array<{ labels: Record<string, string>; points: Array<[number, number]> }>> {
+  const out: Record<string, Array<{ labels: Record<string, string>; points: Array<[number, number]> }>> = {};
+  for (const frame of frames) {
+    const time = frame.fields.find((f) => f.type === FieldType.time);
+    if (!time) {
+      continue;
+    }
+    for (const field of frame.fields) {
+      if (field.type !== FieldType.number) {
+        continue;
+      }
+      const points: Array<[number, number]> = [];
+      for (let i = 0; i < frame.length; i++) {
+        const v = field.values[i];
+        if (v !== null && v !== undefined && !Number.isNaN(v)) {
+          points.push([Number(time.values[i]), Number(v)]);
+        }
+      }
+      (out[frame.refId ?? ''] ??= []).push({ labels: { ...(field.labels ?? {}) }, points });
+    }
+  }
+  return out;
+}
+
 /** Runs a LogQL query and returns raw log frames. */
 export async function lokiQuery(uid: string, expr: string, range: RangeOptions, maxLines = 500) {
   return dsQuery(

@@ -31,6 +31,10 @@
         "path": "img/screenshots/cluster-map.png"
       },
       {
+        "name": "Workload timeline",
+        "path": "img/screenshots/workload-timeline.png"
+      },
+      {
         "name": "Topology",
         "path": "img/screenshots/topology.png"
       },

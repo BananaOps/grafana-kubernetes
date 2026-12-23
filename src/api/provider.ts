@@ -1,8 +1,8 @@
 import { DataFrame } from '@grafana/data';
 import { ResolvedSettings } from '../settings';
 import { ClusterSnapshot, LogLine, PodInfo, WorkloadInfo } from '../types';
-import { framesToLogLines, lokiQuery, promInstant, promRange, RangeOptions } from './ds';
-import { DEMO_CLUSTERS, demoInstantData, demoLogs, demoSeries } from './demo';
+import { framesToLogLines, framesToSeries, lokiQuery, promInstant, promRange, RangeOptions } from './ds';
+import { DEMO_CLUSTERS, demoInstantData, demoLogs, demoSeries, demoTimelineInput } from './demo';
 import {
   clusterListQuery,
   escapeLabelValue,
@@ -12,9 +12,11 @@ import {
   QueryScope,
   SeriesQuery,
   snapshotQueries,
+  timelineQueries,
   workloadSeriesQueries,
 } from './queries';
 import { buildSnapshot } from './snapshot';
+import { buildTimeline, Timeline } from './timeline';
 
 /** A chart = a title, a unit and the frames to draw. */
 export interface ChartData {
@@ -28,6 +30,22 @@ export interface ChartData {
 
 export type SeriesTarget =
   { type: 'pod'; pod: PodInfo } | { type: 'node'; node: string } | { type: 'workload'; workload: WorkloadInfo };
+
+/** Object whose history is shown in the timeline. */
+export type TimelineSubject = { type: 'pod'; pod: PodInfo } | { type: 'workload'; workload: WorkloadInfo };
+
+export type TimelineResult = Timeline & { warnings: string[] };
+
+function subjectOf(subject: TimelineSubject) {
+  return subject.type === 'pod'
+    ? { kind: 'Pod', namespace: subject.pod.namespace, name: subject.pod.name, pods: [subject.pod.name] }
+    : {
+        kind: subject.workload.kind,
+        namespace: subject.workload.namespace,
+        name: subject.workload.name,
+        pods: subject.workload.pods.map((p) => p.split('/')[1]),
+      };
+}
 
 export interface DataProvider {
   readonly demo: boolean;
@@ -44,6 +62,8 @@ export interface DataProvider {
     filter?: string
   ): Promise<LogLine[]>;
   getEvents(namespace: string, name: string, cluster: string | undefined, range: RangeOptions): Promise<LogLine[]>;
+  /** Rollouts, restarts, stuck containers, ready replicas and Kubernetes events */
+  getTimeline(subject: TimelineSubject, cluster: string | undefined, range: RangeOptions): Promise<TimelineResult>;
   /** LogQL that getLogs would run, for "open in Explore" links */
   logsQuery(pod: PodInfo, container: string | undefined, cluster: string | undefined, filter?: string): string;
 }
@@ -170,6 +190,51 @@ class LiveProvider implements DataProvider {
     }
     return framesToLogLines(frames);
   }
+
+  async getTimeline(subject: TimelineSubject, cluster: string | undefined, range: RangeOptions) {
+    const target = subjectOf(subject);
+    const q = timelineQueries(this.scope(cluster), target);
+    const warnings: string[] = [];
+    const [inst, rng, events] = await Promise.all([
+      promInstant(this.promUid, q.instant),
+      promRange(this.promUid, q.range, range),
+      this.hasEvents
+        ? this.getEvents(target.namespace, target.name, cluster, range).catch((e) => {
+            warnings.push(`Kubernetes events: ${e?.message ?? e}`);
+            return [];
+          })
+        : Promise.resolve([]),
+    ]);
+    for (const [k, e] of [...Object.entries(inst.errors), ...Object.entries(rng.errors)]) {
+      warnings.push(`Query "${k}" failed: ${e}`);
+    }
+    const series = framesToSeries(rng.frames);
+    const d = inst.data;
+    const timeline = buildTimeline({
+      ...range,
+      kind: target.kind,
+      name: target.name,
+      replicaSets: d.replicaSets?.map((x) => ({ name: x.labels.replicaset, created: x.value * 1000 })),
+      images: d.images?.map((x) => ({
+        replicaset: x.labels.owner_name,
+        container: x.labels.container,
+        image: x.labels.image,
+      })),
+      podsCreated: d.podCreated?.map((x) => ({ pod: x.labels.pod, created: x.value * 1000 })),
+      lastTerminated: d.lastTerminated?.map((x) => ({
+        pod: x.labels.pod,
+        container: x.labels.container,
+        reason: x.labels.reason,
+      })),
+      generation: series.generation,
+      ready: series.ready,
+      desired: series.desired,
+      restarts: series.restarts,
+      waiting: series.waiting,
+      events,
+    });
+    return { ...timeline, warnings };
+  }
 }
 
 class DemoProvider implements DataProvider {
@@ -284,6 +349,19 @@ class DemoProvider implements DataProvider {
         ),
       },
     ];
+  }
+
+  async getTimeline(subject: TimelineSubject, _cluster: string | undefined, range: RangeOptions) {
+    const snap = [...this.cache.values()][0];
+    const target = subjectOf(subject);
+    const pods = (snap?.pods ?? []).filter((p) => p.namespace === target.namespace && target.pods.includes(p.name));
+    const w = subject.type === 'workload' ? subject.workload : undefined;
+    const input = demoTimelineInput(
+      { kind: target.kind, name: target.name, desired: w?.desired ?? 1, ready: w?.ready ?? (pods[0]?.ready ? 1 : 0) },
+      pods,
+      range
+    );
+    return { ...buildTimeline(input), warnings: [] };
   }
 
   logsQuery(pod: PodInfo) {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
+import { RADIUS } from '../components/Common/tokens';
 import { Tab, TabsBar, useStyles2 } from '@grafana/ui';
 import { ClusterPage } from '../components/Common/ClusterPage';
 import { HealthPill, KindTag } from '../components/Common/Common';
@@ -310,7 +311,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   box: css({
     background: theme.colors.background.primary,
     border: `1px solid ${theme.colors.border.weak}`,
-    borderRadius: theme.shape.radius.default,
+    borderRadius: RADIUS,
   }),
   content: css({ padding: theme.spacing(1, 2, 2) }),
 });

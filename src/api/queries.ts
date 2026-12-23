@@ -152,6 +152,63 @@ export function workloadSeriesQueries(scope: QueryScope, namespace: string, pods
   };
 }
 
+export interface TimelineTarget {
+  kind: string;
+  namespace: string;
+  name: string;
+  pods: string[];
+}
+
+const KSM_WORKLOAD: Record<string, { label: string; ready: string; desired: string }> = {
+  Deployment: {
+    label: 'deployment',
+    ready: 'kube_deployment_status_replicas_available',
+    desired: 'kube_deployment_spec_replicas',
+  },
+  StatefulSet: {
+    label: 'statefulset',
+    ready: 'kube_statefulset_status_replicas_ready',
+    desired: 'kube_statefulset_replicas',
+  },
+  DaemonSet: {
+    label: 'daemonset',
+    ready: 'kube_daemonset_status_number_ready',
+    desired: 'kube_daemonset_status_desired_number_scheduled',
+  },
+};
+
+/** Queries behind the timeline of a workload or a pod (see api/timeline.ts). */
+export function timelineQueries(scope: QueryScope, t: TimelineTarget) {
+  const s = (m: string[] = []) => sel(scope, m);
+  const ns = `namespace="${escapeLabelValue(t.namespace)}"`;
+  const pods = `pod=~"${t.pods.map(escapeRegex).join('|') || '__none__'}"`;
+  const instant: Record<string, string> = {
+    podCreated: `max by (pod) (kube_pod_created${s([ns, pods])})`,
+    lastTerminated: `max by (pod, container, reason) (kube_pod_container_status_last_terminated_reason${s([ns, pods])}) == 1`,
+  };
+  const range: Record<string, { expr: string }> = {
+    restarts: { expr: `max by (pod, container) (kube_pod_container_status_restarts_total${s([ns, pods])})` },
+    waiting: {
+      expr: `max by (pod, container, reason) (kube_pod_container_status_waiting_reason${s([ns, pods])}) == 1`,
+    },
+  };
+  if (t.kind === 'Deployment') {
+    const name = escapeLabelValue(t.name);
+    instant.replicaSets = `max by (replicaset) (max by (namespace, replicaset) (kube_replicaset_created${s([ns])}) * on (namespace, replicaset) group_left () max by (namespace, replicaset) (kube_replicaset_owner${s([ns, 'owner_kind="Deployment"', `owner_name="${name}"`])}))`;
+    instant.images = `max by (owner_name, container, image) (max by (namespace, pod, container, image) (kube_pod_container_info${s([ns])}) * on (namespace, pod) group_left (owner_name) max by (namespace, pod, owner_name) (kube_pod_owner${s([ns, 'owner_kind="ReplicaSet"', `owner_name=~"${escapeRegex(t.name)}-[a-z0-9]+"`])}))`;
+  }
+  const w = KSM_WORKLOAD[t.kind];
+  if (w) {
+    const m = s([ns, `${w.label}="${escapeLabelValue(t.name)}"`]);
+    range.generation = { expr: `max (kube_${w.label}_metadata_generation${m})` };
+    range.ready = { expr: `max (${w.ready}${m})` };
+    range.desired = { expr: `max (${w.desired}${m})` };
+  } else if (t.kind === 'Pod') {
+    range.ready = { expr: `max (kube_pod_status_ready${s([ns, pods, 'condition="true"'])})` };
+  }
+  return { instant, range };
+}
+
 /** Fills $placeholders in a LogQL template. */
 export function fillTemplate(template: string, vars: Record<string, string | undefined>): string {
   return template.replace(/\$(\w+)/g, (match, name: string) => {

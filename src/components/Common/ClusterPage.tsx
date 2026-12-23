@@ -20,6 +20,7 @@ import { REFRESH_INTERVALS, useCluster } from '../../hooks/useCluster';
 import { ClusterSnapshot } from '../../types';
 import { formatAgo } from '../../utils/format';
 import { DetailDrawer } from '../Detail/DetailDrawer';
+import { RADIUS } from './tokens';
 
 /**
  * Common frame of every page: filter toolbar, loading / error / empty states
@@ -34,7 +35,7 @@ export function ClusterPage({
 }) {
   const s = useStyles2(getStyles);
   const st = useCluster();
-  const { snapshot, filtered, loading, error, settings, provider } = st;
+  const { snapshot, filtered, loading, error, settings } = st;
 
   const notConfigured = !settings.demoMode && !settings.prometheusUid;
 
@@ -42,11 +43,6 @@ export function ClusterPage({
     <PluginPage>
       <div className={s.page} data-testid={testId}>
         {!notConfigured && <Toolbar />}
-        {provider.demo && (
-          <Alert severity="info" title="Demo mode" className={s.alert}>
-            The data shown is generated. Disable demo mode and select your datasources in the app configuration.
-          </Alert>
-        )}
         {notConfigured ? (
           <EmptyState
             variant="call-to-action"
@@ -134,6 +130,13 @@ function Toolbar() {
         />
       </div>
       <div className={s.spacer} />
+      {st.provider.demo && (
+        <Tooltip content="The data shown is generated. Disable demo mode and select your datasources in the app configuration.">
+          <a className={s.demo} href={`/plugins/${PLUGIN_ID}`}>
+            Demo data
+          </a>
+        </Tooltip>
+      )}
       {st.snapshot && (
         <Tooltip content={new Date(st.snapshot.fetchedAt).toLocaleString()}>
           <span className={s.updated}>Updated {formatAgo(st.snapshot.fetchedAt)}</span>
@@ -163,5 +166,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
   spacer: css({ flex: 1 }),
   updated: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize }),
   alert: css({ marginBottom: 0 }),
+  demo: css({
+    padding: '2px 8px',
+    border: `1px dashed ${theme.colors.border.strong}`,
+    borderRadius: RADIUS,
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+    '&:hover': { color: theme.colors.text.primary },
+  }),
   warnings: css({ margin: 0, paddingLeft: theme.spacing(2) }),
 });

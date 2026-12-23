@@ -1,6 +1,7 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
+import { healthStyle, RADIUS } from '../components/Common/tokens';
 import { Icon, InlineField, InlineSwitch, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { ClusterPage } from '../components/Common/ClusterPage';
 import { HealthDot, KindTag } from '../components/Common/Common';
@@ -279,11 +280,17 @@ function Lane({
               <div
                 key={w.id}
                 {...nodeProps(`wl:${w.id}`)}
-                style={{ borderLeft: `3px solid ${healthColor(theme, w.health)}` }}
+                style={
+                  w.health === 'warning' || w.health === 'critical'
+                    ? { borderColor: healthStyle(theme, w.health).stroke }
+                    : undefined
+                }
                 onClick={() => select({ type: 'workload', id: w.id })}
               >
                 <div className={s.nodeTitle}>
-                  <KindTag kind={w.kind} /> <span className={s.name}>{w.name}</span>
+                  <HealthDot health={w.health} size={15} />
+                  <span className={s.name}>{w.name}</span>
+                  <KindTag kind={w.kind} />
                   <span className={s.ready}>
                     {w.ready}/{w.desired}
                   </span>
@@ -334,7 +341,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   lane: css({
     background: theme.colors.background.primary,
     border: `1px solid ${theme.colors.border.weak}`,
-    borderRadius: theme.shape.radius.default,
+    borderRadius: RADIUS,
   }),
   laneHeader: css({
     all: 'unset',
@@ -369,21 +376,20 @@ const getStyles = (theme: GrafanaTheme2) => ({
   colTitle: css({
     color: theme.colors.text.secondary,
     fontSize: theme.typography.bodySmall.fontSize,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    fontWeight: theme.typography.fontWeightMedium,
     alignSelf: 'flex-start',
   }),
   node: css({
     background: theme.colors.background.secondary,
-    border: `1px solid ${theme.colors.border.medium}`,
-    borderRadius: theme.shape.radius.default,
+    border: `1px solid ${theme.colors.border.weak}`,
+    borderRadius: RADIUS,
     padding: theme.spacing(0.75, 1),
     cursor: 'pointer',
     transition: 'opacity 120ms, border-color 120ms',
     minWidth: 0,
     '&:hover': { borderColor: theme.colors.primary.border },
   }),
-  active: css({ borderColor: theme.colors.primary.border }),
+  active: css({ outline: `1px solid ${theme.colors.text.maxContrast}`, outlineOffset: -1 }),
   dimmed: css({ opacity: 0.3 }),
   nodeTitle: css({ display: 'flex', alignItems: 'center', gap: theme.spacing(0.75), minWidth: 0 }),
   name: css({
@@ -420,7 +426,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   pod: css({
     width: 11,
     height: 11,
-    borderRadius: 2,
+    borderRadius: RADIUS,
     display: 'inline-block',
     '&:hover': { outline: `2px solid ${theme.colors.text.maxContrast}` },
   }),

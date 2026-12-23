@@ -1,17 +1,9 @@
 import { GrafanaTheme2 } from '@grafana/data';
 import { Health } from '../types';
+import { healthStyle } from '../components/Common/tokens';
 
 export function healthColor(theme: GrafanaTheme2, h: Health): string {
-  switch (h) {
-    case 'ok':
-      return theme.visualization.getColorByName('green');
-    case 'warning':
-      return theme.visualization.getColorByName('orange');
-    case 'critical':
-      return theme.visualization.getColorByName('red');
-    default:
-      return theme.colors.text.disabled;
-  }
+  return healthStyle(theme, h).fill;
 }
 
 export const HEALTH_LABEL: Record<Health, string> = {

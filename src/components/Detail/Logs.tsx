@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
+import { RADIUS } from '../Common/tokens';
 import { Alert, Combobox, Input, LinkButton, LoadingPlaceholder, RadioButtonGroup, useStyles2 } from '@grafana/ui';
 import { useCluster } from '../../hooks/useCluster';
 import { LogLine, PodInfo } from '../../types';
@@ -176,7 +177,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     maxHeight: '60vh',
     overflow: 'auto',
     border: `1px solid ${theme.colors.border.weak}`,
-    borderRadius: theme.shape.radius.default,
+    borderRadius: RADIUS,
     background: theme.colors.background.canvas,
   }),
   line: css({

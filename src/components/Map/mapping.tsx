@@ -1,9 +1,10 @@
 import React from 'react';
 import { GrafanaTheme2 } from '@grafana/data';
-import { NodeInfo, PodInfo } from '../../types';
+import { Health, NodeInfo, PodInfo } from '../../types';
 import { HEALTH_LABEL, healthColor, heatColor } from '../../utils/colors';
 import { formatBytes, formatCores, formatPct, ratio, shortNode } from '../../utils/format';
 import { HealthDot } from '../Common/Common';
+import { healthStyle } from '../Common/tokens';
 
 export type ColorBy = 'health' | 'cpu' | 'memory' | 'restarts';
 
@@ -53,6 +54,15 @@ export function nodeColor(theme: GrafanaTheme2, n: NodeInfo, by: ColorBy): strin
     default:
       return healthColor(theme, n.health);
   }
+}
+
+/** Fill, border and status glyph of a hexagon cell. */
+export function cellStyle(theme: GrafanaTheme2, color: string, health: Health, by: ColorBy) {
+  if (by !== 'health') {
+    return { color };
+  }
+  const st = healthStyle(theme, health);
+  return { color: st.fill, stroke: st.stroke, glyph: st.glyph || undefined, glyphColor: st.glyphColor };
 }
 
 export function PodTooltip({ pod }: { pod: PodInfo }) {

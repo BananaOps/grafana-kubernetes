@@ -1,5 +1,7 @@
 import { DataFrame, FieldType, createDataFrame } from '@grafana/data';
 import { InstantResult, InstantSample } from './ds';
+import { PodInfo } from '../types';
+import { SeriesData, TimelineInput } from './timeline';
 
 /**
  * Deterministic fake cluster, emitted as raw kube-state-metrics / cAdvisor
@@ -564,4 +566,160 @@ export function demoLogs(pod: string, from: number, to: number, broken: boolean)
     lines.push({ t, line: tpl.replace('%d', String(Math.floor(r() * 900) + 3)), labels: { pod } });
   }
   return lines;
+}
+
+function hashOf(s: string) {
+  let h = 0;
+  for (const c of s) {
+    h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  }
+  return h;
+}
+
+/** Replica set of a Deployment pod: payment-7c9f8d-abcde → payment-7c9f8d */
+function rsOf(pod: string) {
+  return pod.replace(/-[a-z0-9]+$/, '');
+}
+
+function previousVersion(image: string) {
+  return image.replace(/(\d+)(?!.*\d)/, (d) => String(Math.max(0, Number(d) - 1)));
+}
+
+/**
+ * Raw history of a workload (or a single pod) in demo mode: the same shape as
+ * the metrics the live provider reads, so that buildTimeline is exercised the
+ * same way. Broken workloads got a rollout a few minutes ago that went wrong.
+ */
+export function demoTimelineInput(
+  target: { kind: string; name: string; desired: number; ready: number },
+  pods: PodInfo[],
+  range: { from: number; to: number; stepMs: number }
+): TimelineInput {
+  const { from, to, stepMs } = range;
+  const r = rng(hashOf(target.name));
+  const broken = pods.some((p) => p.health === 'critical') || target.ready < target.desired;
+  const now = to;
+  const rolloutAt = broken ? now - 14 * 60e3 : now - (1 + Math.floor(r() * 30)) * 3600e3;
+  const previousAt = rolloutAt - (2 + Math.floor(r() * 5)) * 24 * 3600e3;
+  const grid: number[] = [];
+  for (let t = from - (from % stepMs) + stepMs; t <= to; t += stepMs) {
+    grid.push(t);
+  }
+  const series = (labels: Record<string, string>, fn: (t: number) => number | undefined): SeriesData => ({
+    labels,
+    points: grid.flatMap((t) => {
+      const v = fn(t);
+      return v === undefined ? [] : [[t, v] as [number, number]];
+    }),
+  });
+
+  const input: TimelineInput = { from, to, stepMs, kind: target.kind, name: target.name, events: [] };
+  const events = input.events!;
+  const isDeploy = target.kind === 'Deployment';
+
+  if (isDeploy) {
+    const current = rsOf(pods[0]?.name ?? `${target.name}-5d8f7c9b4`);
+    const previous = `${target.name}-${(hashOf(current) % 0xfffffff).toString(36)}`;
+    input.replicaSets = [
+      { name: previous, created: previousAt },
+      { name: current, created: rolloutAt },
+    ];
+    const ctrs = pods[0]?.containers ?? [];
+    input.images = [
+      ...ctrs.map((c) => ({ replicaset: current, container: c.name, image: c.image ?? `${target.name}:1.0.1` })),
+      ...ctrs.map((c) => ({
+        replicaset: previous,
+        container: c.name,
+        image: previousVersion(c.image ?? `${target.name}:1.0.1`),
+      })),
+    ];
+    if (rolloutAt >= from) {
+      events.push({
+        t: rolloutAt,
+        line: `Normal ScalingReplicaSet deployment/${target.name} Scaled up replica set ${current} to ${target.desired}`,
+      });
+    }
+  } else if (target.kind === 'StatefulSet' || target.kind === 'DaemonSet') {
+    input.generation = [series({}, (t) => (t < rolloutAt ? 3 : 4))];
+  }
+
+  if (target.kind !== 'Pod') {
+    input.desired = [series({}, () => target.desired)];
+    input.ready = [
+      series({}, (t) => {
+        if (t < rolloutAt) {
+          return target.desired;
+        }
+        if (broken) {
+          return target.ready;
+        }
+        // A short dip while the new pods start.
+        return t < rolloutAt + 2 * Math.max(stepMs, 60e3) ? Math.max(0, target.desired - 1) : target.desired;
+      }),
+    ];
+  } else {
+    const p = pods[0];
+    input.ready = [series({}, (t) => (p && !p.ready && t >= rolloutAt + 60e3 ? 0 : 1))];
+  }
+
+  input.podsCreated = pods.map((p, i) => ({
+    pod: p.name,
+    created: isDeploy || broken ? rolloutAt + 15e3 * (i + 1) : now - (3 + i) * 24 * 3600e3,
+  }));
+
+  input.restarts = [];
+  input.waiting = [];
+  input.lastTerminated = [];
+  for (const p of pods) {
+    const created = input.podsCreated.find((c) => c.pod === p.name)!.created;
+    for (const c of p.containers) {
+      const total = c.restarts ?? 0;
+      if (!total) {
+        input.restarts.push(series({ pod: p.name, container: c.name }, (t) => (t >= created ? 0 : undefined)));
+        continue;
+      }
+      const crashing = p.waitingReason === 'CrashLoopBackOff';
+      // Restart times: every 5 minutes since the rollout when crash looping, spread otherwise.
+      const times = crashing
+        ? Array.from({ length: Math.min(total, 40) }, (_, i) => now - i * 5 * 60e3 - 30e3).filter((t) => t > created)
+        : Array.from({ length: Math.min(total, 6) }, () => now - r() * 6 * 24 * 3600e3);
+      const before = total - times.length;
+      input.restarts.push(
+        series({ pod: p.name, container: c.name }, (t) =>
+          t < created ? undefined : before + times.filter((x) => x <= t).length
+        )
+      );
+      input.lastTerminated.push({ pod: p.name, container: c.name, reason: crashing ? 'Error' : 'OOMKilled' });
+      if (crashing) {
+        for (const t of times.filter((x) => x >= from)) {
+          events.push({
+            t,
+            line: `Warning BackOff pod/${p.name} Back-off restarting failed container ${c.name} in pod ${p.name}`,
+          });
+        }
+      }
+    }
+    if (p.waitingReason) {
+      const start = rolloutAt + 2 * 60e3;
+      input.waiting.push(
+        series({ pod: p.name, container: p.containers[0]?.name ?? 'main', reason: p.waitingReason }, (t) =>
+          t >= start ? 1 : undefined
+        )
+      );
+      if (p.waitingReason === 'ImagePullBackOff') {
+        events.push({
+          t: start,
+          line: `Warning Failed pod/${p.name} Failed to pull image "${p.containers[0]?.image}": manifest unknown`,
+        });
+      }
+    }
+    if (p.phase === 'Pending') {
+      events.push({
+        t: rolloutAt + 30e3,
+        line: `Warning FailedScheduling pod/${p.name} 0/7 nodes are available: 1 node(s) were not ready, 6 Insufficient memory.`,
+      });
+    }
+  }
+  input.events = events.filter((e) => e.t >= from && e.t <= to);
+  return input;
 }

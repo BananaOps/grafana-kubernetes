@@ -6,11 +6,13 @@ metrics and logs you already collect — in the spirit of the Kubernetes views o
 No agent and no Kubernetes API access: everything is rebuilt from **kube-state-metrics**, **cAdvisor** and, optionally,
 **Loki**, through Grafana's own datasources (auth and permissions included).
 
-| Overview                                   | Cluster map                                      |
-| ------------------------------------------ | ------------------------------------------------ |
-| ![Overview](docs/screenshots/overview.png) | ![Cluster map](docs/screenshots/cluster-map.png) |
-| **Topology**                               | **Pod drill-down**                               |
-| ![Topology](docs/screenshots/topology.png) | ![Pod metrics](docs/screenshots/pod-metrics.png) |
+| Overview                                                     | Cluster map                                                       |
+| ------------------------------------------------------------ | ----------------------------------------------------------------- |
+| ![Overview](docs/screenshots/overview.png)                   | ![Cluster map](docs/screenshots/cluster-map.png)                  |
+| **Topology**                                                 | **Pod drill-down**                                                |
+| ![Topology](docs/screenshots/topology.png)                   | ![Pod metrics](docs/screenshots/pod-metrics.png)                  |
+| **Workload timeline**                                        | **Rollouts on the metrics**                                       |
+| ![Workload timeline](docs/screenshots/workload-timeline.png) | ![Rollouts on the metrics](docs/screenshots/workload-metrics.png) |
 
 ## Features
 
@@ -22,19 +24,24 @@ No agent and no Kubernetes API access: everything is rebuilt from **kube-state-m
 - **Explorer** — sortable tables of workloads, pods, nodes, services and ingresses.
 - **Detail drawer** — status, containers, requests/limits, placement, Grafana time series (CPU, memory, network),
   pod logs and Kubernetes events from Loki, links to Explore.
+- **Timeline** of a workload or a pod, to check a release: rollouts with the image deployed and the previous one,
+  container restarts with their exit reason, stuck containers (CrashLoopBackOff, ImagePullBackOff…), ready replicas and
+  Kubernetes events, with a "since the last rollout" summary. Rollouts are also drawn on the metric charts. Works
+  from kube-state-metrics alone; Kubernetes events are added when the events query is configured.
 - Multi-cluster selector, namespace / text filters, auto refresh; every view and selection lives in the URL.
 - **Demo mode** with a generated cluster, to try the app or develop without a cluster.
 
 ## Data requirements
 
-| Source                                | Metrics / labels                                                                                                                                                                                                             | Used for                                                                |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| kube-state-metrics v2+ (**required**) | `kube_pod_info`, `kube_pod_status_*`, `kube_pod_container_*`, `kube_node_*`, `kube_deployment_*`, `kube_statefulset_*`, `kube_daemonset_*`, `kube_replicaset_owner`, `kube_job_owner`, `kube_service_*`, `kube_ingress_path` | Inventory, status, ownership, requests/limits                           |
-| kube-state-metrics, optional          | `kube_endpoint_address`                                                                                                                                                                                                      | Exact Service → Pod links (otherwise inferred from names, shown dashed) |
-| kube-state-metrics, optional          | `kube_node_labels` with `--metric-labels-allowlist=nodes=[topology.kubernetes.io/zone,node.kubernetes.io/instance-type,eks.amazonaws.com/nodegroup,karpenter.sh/nodepool]`                                                   | Zone / instance type / node pool                                        |
-| cAdvisor (kubelet)                    | `container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`, `container_network_*`                                                                                                                             | Usage, heat maps, charts                                                |
-| Loki, optional                        | streams labelled `namespace`, `pod` (configurable)                                                                                                                                                                           | Pod logs                                                                |
-| Loki, optional                        | Kubernetes events (e.g. Alloy `loki.source.kubernetes_events`)                                                                                                                                                               | Events tab                                                              |
+| Source                                | Metrics / labels                                                                                                                                                                                                                          | Used for                                                                |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| kube-state-metrics v2+ (**required**) | `kube_pod_info`, `kube_pod_status_*`, `kube_pod_container_*`, `kube_node_*`, `kube_deployment_*`, `kube_statefulset_*`, `kube_daemonset_*`, `kube_replicaset_owner`, `kube_job_owner`, `kube_service_*`, `kube_ingress_path`              | Inventory, status, ownership, requests/limits                           |
+| kube-state-metrics, optional          | `kube_endpoint_address`                                                                                                                                                                                                                   | Exact Service → Pod links (otherwise inferred from names, shown dashed) |
+| kube-state-metrics, optional          | `kube_node_labels` with `--metric-labels-allowlist=nodes=[topology.kubernetes.io/zone,node.kubernetes.io/instance-type,eks.amazonaws.com/nodegroup,karpenter.sh/nodepool]`                                                                | Zone / instance type / node pool                                        |
+| cAdvisor (kubelet)                    | `container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`, `container_network_*`                                                                                                                                          | Usage, heat maps, charts                                                |
+| Loki, optional                        | streams labelled `namespace`, `pod` (configurable)                                                                                                                                                                                        | Pod logs                                                                |
+| kube-state-metrics, timeline          | `kube_replicaset_created`, `kube_pod_owner`, `kube_pod_created`, `kube_pod_container_status_restarts_total`, `kube_pod_container_status_last_terminated_reason`, `kube_pod_container_status_waiting_reason`, `kube_*_metadata_generation` | Timeline (rollouts, restarts, stuck containers)                         |
+| Loki, optional                        | Kubernetes events (e.g. Alloy `loki.source.kubernetes_events`, JSON or logfmt)                                                                                                                                                            | Events tab, timeline                                                    |
 
 All series must share a cluster label (default `cluster`) to use the cluster selector; leave it empty for one cluster.
 

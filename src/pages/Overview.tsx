@@ -3,7 +3,8 @@ import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Icon, LinkButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { ClusterPage } from '../components/Common/ClusterPage';
-import { HealthDot, HealthPill, KindTag, Section, Stat, UsageBar } from '../components/Common/Common';
+import { HealthDot, Section, Stat, StatStrip, UsageBar } from '../components/Common/Common';
+import { barColor, barTrack, healthStyle, RADIUS } from '../components/Common/tokens';
 import { HexMap } from '../components/Map/HexMap';
 import { nodeColor, NodeTooltip } from '../components/Map/mapping';
 import { testIds } from '../components/testIds';
@@ -40,6 +41,7 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
     const byPhase = (ph: string) => pods.filter((p) => p.phase === ph).length;
     return {
       nodesReady: snap.nodes.filter((n) => n.ready).length,
+      zones: new Set(snap.nodes.map((n) => n.zone).filter(Boolean)).size,
       running: byPhase('Running'),
       pending: byPhase('Pending'),
       failed: byPhase('Failed') + pods.filter((p) => p.health === 'critical' && p.phase === 'Running').length,
@@ -134,53 +136,55 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
   return (
     <div className={s.grid}>
       <div className={s.stats}>
-        <Stat
-          title="Nodes"
-          value={`${stats.nodesReady} / ${snap.nodes.length}`}
-          sub="ready"
-          health={stats.nodesReady === snap.nodes.length ? 'ok' : 'critical'}
-        />
-        <Stat
-          title="Pods"
-          value={stats.running}
-          sub={
-            <>
-              running · <span className={s.warn}>{stats.pending} pending</span> ·{' '}
-              <span className={s.err}>{stats.failed} failing</span>
-            </>
-          }
-          health={stats.failed ? 'critical' : stats.pending ? 'warning' : 'ok'}
-        />
-        <Stat
-          title="Workloads"
-          value={`${stats.healthyWorkloads} / ${snap.workloads.length}`}
-          sub="healthy"
-          health={stats.healthyWorkloads === snap.workloads.length ? 'ok' : 'warning'}
-        />
-        <Stat
-          title="Namespaces"
-          value={namespaces.length}
-          sub={`${snap.services.length} services · ${snap.ingresses.length} ingresses`}
-        />
-        <Stat
-          title="CPU used"
-          value={formatPct(ratio(stats.cpuUsed, stats.cpuAlloc))}
-          sub={`${formatCores(stats.cpuUsed)} of ${formatCores(stats.cpuAlloc)} cores · requested ${formatPct(ratio(stats.cpuReq, stats.cpuAlloc))}`}
-        />
-        <Stat
-          title="Memory used"
-          value={formatPct(ratio(stats.memUsed, stats.memAlloc))}
-          sub={`${formatBytes(stats.memUsed)} of ${formatBytes(stats.memAlloc)} · requested ${formatPct(ratio(stats.memReq, stats.memAlloc))}`}
-        />
+        <StatStrip>
+          <Stat
+            title="Nodes ready"
+            value={stats.nodesReady}
+            total={snap.nodes.length}
+            sub={
+              stats.nodesReady === snap.nodes.length
+                ? `${stats.zones} zone${stats.zones > 1 ? 's' : ''}`
+                : `${snap.nodes.length - stats.nodesReady} not ready`
+            }
+            tone={stats.nodesReady === snap.nodes.length ? undefined : 'critical'}
+          />
+          <Stat
+            title="Pods running"
+            value={stats.running}
+            total={snap.pods.length}
+            sub={
+              stats.failed || stats.pending
+                ? [stats.failed && `${stats.failed} failing`, stats.pending && `${stats.pending} pending`]
+                    .filter(Boolean)
+                    .join(', ')
+                : 'all running'
+            }
+            tone={stats.failed ? 'critical' : stats.pending ? 'warning' : undefined}
+          />
+          <Stat
+            title="Healthy workloads"
+            value={stats.healthyWorkloads}
+            total={snap.workloads.length}
+            sub={`${namespaces.length} namespaces · ${snap.services.length} services`}
+          />
+          <Stat
+            title="CPU used"
+            value={formatPct(ratio(stats.cpuUsed, stats.cpuAlloc))}
+            unit={`${formatCores(stats.cpuUsed)} / ${formatCores(stats.cpuAlloc)} cores`}
+            bar={ratio(stats.cpuUsed, stats.cpuAlloc)}
+            sub={`${formatPct(ratio(stats.cpuReq, stats.cpuAlloc))} requested`}
+          />
+          <Stat
+            title="Memory used"
+            value={formatPct(ratio(stats.memUsed, stats.memAlloc))}
+            unit={`${formatBytes(stats.memUsed)} / ${formatBytes(stats.memAlloc)}`}
+            bar={ratio(stats.memUsed, stats.memAlloc)}
+            sub={`${formatPct(ratio(stats.memReq, stats.memAlloc))} requested`}
+          />
+        </StatStrip>
       </div>
 
-      <Section
-        title={
-          <>
-            Needs attention <span className={s.count}>{issues.length}</span>
-          </>
-        }
-      >
+      <Section title={<>Needs attention {issues.length > 0 && <span className={s.count}>{issues.length}</span>}</>}>
         {issues.length === 0 ? (
           <div className={s.allGood}>
             <Icon name="check-circle" size="xl" /> Everything looks healthy.
@@ -189,11 +193,17 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
           <div className={s.issues}>
             {issues.slice(0, 50).map((i) => (
               <button key={`${i.kind}/${i.namespace}/${i.name}`} className={s.issue} onClick={() => select(i.sel)}>
-                <HealthDot health={i.health} />
-                <KindTag kind={i.kind} />
-                <span className={s.issueName}>{i.kind === 'Node' ? shortNode(i.name) : i.name}</span>
-                <span className={s.dim}>{i.namespace}</span>
-                <span className={s.reason}>{i.reason}</span>
+                <HealthDot health={i.health} size={18} />
+                <span className={s.issueText}>
+                  <span className={s.issueName}>{i.kind === 'Node' ? shortNode(i.name) : i.name}</span>
+                  <span className={s.issueSub}>
+                    {i.kind}
+                    {i.namespace ? ` · ${i.namespace}` : ''}
+                  </span>
+                </span>
+                <span className={s.reason} style={{ color: healthStyle(theme, i.health).text }}>
+                  {i.reason}
+                </span>
               </button>
             ))}
           </div>
@@ -232,19 +242,16 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
         </div>
         <HexMap
           radius={22}
-          minCols={4}
           groups={[
             {
               key: 'nodes',
-              title: `Nodes by CPU usage`,
+              title: 'Nodes by CPU usage',
+              aside: 'label: pods',
               items: snap.nodes.map((n) => ({
                 id: n.name,
                 color: nodeColor(theme, n, 'cpu'),
                 label: String(n.podCount),
-                outline:
-                  n.health !== 'ok'
-                    ? theme.visualization.getColorByName(n.health === 'critical' ? 'red' : 'orange')
-                    : undefined,
+                stroke: n.health !== 'ok' ? healthStyle(theme, n.health).stroke : undefined,
                 tooltip: <NodeTooltip node={n} />,
                 onClick: () => select({ type: 'node', id: n.name }),
               })),
@@ -254,37 +261,42 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
       </Section>
 
       <Section title="Namespaces">
-        <table className={s.table}>
-          <thead>
-            <tr>
-              <th>Namespace</th>
-              <th>Status</th>
-              <th className={s.num}>Workloads</th>
-              <th className={s.num}>Pods</th>
-              <th>CPU</th>
-              <th className={s.num}>Memory</th>
-            </tr>
-          </thead>
-          <tbody>
-            {namespaces.map(([ns, e]) => (
-              <tr key={ns} className={s.row} onClick={() => setNamespaces([ns])} title="Filter on this namespace">
-                <td>{ns}</td>
-                <td>
-                  <HealthPill health={worstHealth(...e.health)} />
-                </td>
-                <td className={s.num}>{e.workloads}</td>
-                <td className={s.num}>{e.pods}</td>
-                <td>
-                  <div className={s.inlineBar}>
-                    <div style={{ width: `${(e.cpu / maxNsCpu) * 100}%` }} />
-                    <span>{formatCores(e.cpu)}</span>
-                  </div>
-                </td>
-                <td className={s.num}>{formatBytes(e.mem)}</td>
+        <div className={s.tableWrap}>
+          <table className={s.table}>
+            <thead>
+              <tr>
+                <th>Namespace</th>
+                <th className={s.num}>Workloads</th>
+                <th className={s.num}>Pods</th>
+                <th>CPU</th>
+                <th className={s.num}>Memory</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {namespaces.map(([ns, e]) => (
+                <tr key={ns} className={s.row} onClick={() => setNamespaces([ns])} title="Filter on this namespace">
+                  <td>
+                    <span className={s.nsName}>
+                      <HealthDot health={worstHealth(...e.health)} size={15} />
+                      {ns}
+                    </span>
+                  </td>
+                  <td className={s.num}>{e.workloads}</td>
+                  <td className={s.num}>{e.pods}</td>
+                  <td>
+                    <div className={s.inlineBar}>
+                      <span>{formatCores(e.cpu)}</span>
+                      <div>
+                        <div style={{ width: `${(e.cpu / maxNsCpu) * 100}%` }} />
+                      </div>
+                    </div>
+                  </td>
+                  <td className={s.num}>{formatBytes(e.mem)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </Section>
 
       <Section title="Top pods">
@@ -316,13 +328,15 @@ function TopList({
 }) {
   const s = useStyles2(getStyles);
   return (
-    <div>
-      <div className={s.dim}>{title}</div>
+    <div className={s.topList}>
+      <div className={s.topTitle}>{title}</div>
       {items.map(([id, name, ns, value]) => (
-        <button key={id} className={s.issue} onClick={() => onSelect(id)}>
-          <span className={s.issueName}>{name}</span>
-          <span className={s.dim}>{ns}</span>
-          <span className={s.reason}>{value}</span>
+        <button key={id} className={s.top} onClick={() => onSelect(id)}>
+          <span className={s.issueText}>
+            <span className={s.topName}>{name}</span>
+            <span className={s.issueSub}>{ns}</span>
+          </span>
+          <span className={s.topValue}>{value}</span>
         </button>
       ))}
     </div>
@@ -336,15 +350,15 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: theme.spacing(2),
     alignItems: 'start',
   }),
-  stats: css({ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: theme.spacing(1.5) }),
-  warn: css({ color: theme.colors.warning.text }),
-  err: css({ color: theme.colors.error.text }),
+  stats: css({ gridColumn: '1 / -1' }),
   count: css({
-    marginLeft: theme.spacing(1),
-    padding: '0 8px',
-    borderRadius: 10,
+    padding: '0 6px',
+    borderRadius: RADIUS,
     background: theme.colors.background.secondary,
+    border: `1px solid ${theme.colors.border.weak}`,
+    color: theme.colors.text.secondary,
     fontSize: theme.typography.bodySmall.fontSize,
+    fontWeight: 400,
   }),
   allGood: css({
     display: 'flex',
@@ -353,50 +367,105 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: theme.colors.success.text,
     padding: theme.spacing(2),
   }),
-  issues: css({ display: 'flex', flexDirection: 'column', maxHeight: 360, overflowY: 'auto' }),
+  issues: css({
+    display: 'flex',
+    flexDirection: 'column',
+    maxHeight: 420,
+    overflowY: 'auto',
+    margin: theme.spacing(0, -2, -2),
+  }),
   issue: css({
     all: 'unset',
     boxSizing: 'border-box',
     width: '100%',
     display: 'flex',
     alignItems: 'center',
-    gap: theme.spacing(1),
-    padding: theme.spacing(0.5, 1),
-    borderRadius: theme.shape.radius.default,
+    gap: theme.spacing(1.5),
+    padding: theme.spacing(1, 2),
     cursor: 'pointer',
-    fontSize: theme.typography.bodySmall.fontSize,
     '&:hover': { background: theme.colors.action.hover },
-    '&:focus-visible': { outline: `2px solid ${theme.colors.primary.main}` },
+    '&:focus-visible': { outline: `2px solid ${theme.colors.primary.main}`, outlineOffset: -2 },
   }),
+  issueText: css({ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }),
   issueName: css({
-    fontWeight: theme.typography.fontWeightMedium,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   }),
-  reason: css({ marginLeft: 'auto', whiteSpace: 'nowrap', fontFamily: theme.typography.fontFamilyMonospace }),
+  issueSub: css({
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  }),
+  reason: css({
+    marginLeft: 'auto',
+    whiteSpace: 'nowrap',
+    fontSize: theme.typography.bodySmall.fontSize,
+    flexShrink: 0,
+  }),
   dim: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize, whiteSpace: 'nowrap' }),
-  capacity: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1), marginBottom: theme.spacing(2) }),
+  capacity: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1.5), marginBottom: theme.spacing(2) }),
+  nsName: css({ display: 'inline-flex', alignItems: 'center', gap: theme.spacing(1) }),
+  tableWrap: css({ margin: theme.spacing(0, -2, -2), overflowX: 'auto' }),
   table: css({
     width: '100%',
     borderCollapse: 'collapse',
-    fontSize: theme.typography.bodySmall.fontSize,
     'th, td': {
-      padding: theme.spacing(0.5, 1),
+      padding: theme.spacing(1, 1.5),
+      whiteSpace: 'nowrap',
+      '&:first-child': { paddingLeft: theme.spacing(2) },
+      '&:last-child': { paddingRight: theme.spacing(2) },
       textAlign: 'left',
       borderBottom: `1px solid ${theme.colors.border.weak}`,
     },
-    th: { color: theme.colors.text.secondary, fontWeight: theme.typography.fontWeightMedium },
+    'tbody tr:last-child td': { borderBottom: 0 },
+    th: {
+      color: theme.colors.text.secondary,
+      fontWeight: theme.typography.fontWeightMedium,
+      fontSize: theme.typography.bodySmall.fontSize,
+    },
   }),
   num: css({ textAlign: 'right !important' as any, fontVariantNumeric: 'tabular-nums' }),
   row: css({ cursor: 'pointer', '&:hover': { background: theme.colors.action.hover } }),
   inlineBar: css({
-    position: 'relative',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+    minWidth: 80,
+    fontVariantNumeric: 'tabular-nums',
+    '& > div': { height: 5, borderRadius: RADIUS, background: barTrack(theme) },
+    '& > div > div': { height: '100%', borderRadius: RADIUS, background: barColor(theme) },
+  }),
+  tops: css({ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: theme.spacing(3) }),
+  topList: css({ minWidth: 0 }),
+  topTitle: css({
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+    fontWeight: theme.typography.fontWeightMedium,
+    paddingBottom: theme.spacing(0.5),
+    borderBottom: `1px solid ${theme.colors.border.weak}`,
+  }),
+  top: css({
+    all: 'unset',
+    boxSizing: 'border-box',
+    width: '100%',
     display: 'flex',
     alignItems: 'center',
-    minWidth: 120,
-    div: { height: 14, background: theme.colors.primary.transparent, borderRadius: 2 },
-    span: { position: 'absolute', left: 4, fontVariantNumeric: 'tabular-nums' },
+    gap: theme.spacing(1),
+    padding: theme.spacing(0.75, 0),
+    borderBottom: `1px solid ${theme.colors.border.weak}`,
+    cursor: 'pointer',
+    '&:hover': { background: theme.colors.action.hover },
+    '&:focus-visible': { outline: `2px solid ${theme.colors.primary.main}` },
   }),
-  tops: css({ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: theme.spacing(2) }),
+  topName: css({
+    fontFamily: theme.typography.fontFamilyMonospace,
+    fontSize: theme.typography.bodySmall.fontSize,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  }),
+  topValue: css({ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }),
 });

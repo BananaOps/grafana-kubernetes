@@ -18,6 +18,14 @@ test.describe('Kubernetes Explorer pages', () => {
     await expect(page.getByTestId(testIds.drawer.container)).toBeVisible();
   });
 
+  test('workload timeline shows the last rollout', async ({ gotoPage, page }) => {
+    await gotoPage(`/${ROUTES.Overview}?sel=${encodeURIComponent('workload:Deployment/shop/payment')}`);
+    await page.getByRole('tab', { name: 'Timeline' }).click();
+    const drawer = page.getByTestId(testIds.drawer.container);
+    await expect(drawer.getByText('Last change')).toBeVisible();
+    await expect(drawer.getByText(/^Rollout payment/).first()).toBeVisible();
+  });
+
   test('topology shows namespaces lanes', async ({ gotoPage, page }) => {
     await gotoPage(`/${ROUTES.Topology}?ns=shop`);
     await expect(page.getByTestId(testIds.topology.container).getByText('Workloads & pods')).toBeVisible();
