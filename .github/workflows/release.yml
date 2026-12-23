@@ -1,4 +1,5 @@
-# Builds the plugin on version tags and publishes it as a draft GitHub release.
+# Builds the plugin on version tags and publishes it as a GitHub release
+# (marked as pre-release for v0.x and -rc/-beta tags).
 #
 # Release a new version:
 #   npm version <major|minor|patch>   # bumps package.json and creates the vX.Y.Z tag
@@ -19,7 +20,7 @@ permissions:
 
 jobs:
   release:
-    name: Build and draft release
+    name: Build and publish release
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the GitHub release
@@ -129,11 +130,22 @@ jobs:
           fi
           cat notes.md
 
-      - name: Create draft release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE: ${{ steps.package.outputs.archive }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" "${ARCHIVE}" "${ARCHIVE}.sha1" \
-            --draft --verify-tag --title "${GITHUB_REF_NAME}" --notes-file notes.md \
-            $([[ "${GITHUB_REF_NAME}" == v0.* || "${GITHUB_REF_NAME}" == *-* ]] && echo --prerelease)
+          PRERELEASE=false
+          if [[ "${GITHUB_REF_NAME}" == v0.* || "${GITHUB_REF_NAME}" == *-* ]]; then
+            PRERELEASE=true
+          fi
+          # Reuse a release that already exists for this tag (e.g. a draft from a previous run).
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${ARCHIVE}" "${ARCHIVE}.sha1" --clobber
+            gh release edit "${GITHUB_REF_NAME}" --draft=false --prerelease="${PRERELEASE}" \
+              --title "${GITHUB_REF_NAME}" --notes-file notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" "${ARCHIVE}" "${ARCHIVE}.sha1" \
+              --verify-tag --title "${GITHUB_REF_NAME}" --notes-file notes.md --prerelease="${PRERELEASE}"
+          fi
+          gh release view "${GITHUB_REF_NAME}" --json url,assets --jq '.url, (.assets[].name)'
