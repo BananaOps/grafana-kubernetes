@@ -1,0 +1,567 @@
+import { DataFrame, FieldType, createDataFrame } from '@grafana/data';
+import { InstantResult, InstantSample } from './ds';
+
+/**
+ * Deterministic fake cluster, emitted as raw kube-state-metrics / cAdvisor
+ * samples so it goes through the exact same parsing code as real data.
+ */
+
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+const GiB = 1024 ** 3;
+const MiB = 1024 ** 2;
+
+interface DemoApp {
+  ns: string;
+  name: string;
+  kind: 'Deployment' | 'StatefulSet' | 'DaemonSet' | 'CronJob';
+  replicas: number;
+  containers: string[];
+  image: string;
+  cpu: number;
+  mem: number;
+  service?: boolean;
+  ingress?: string;
+  broken?: 'CrashLoopBackOff' | 'ImagePullBackOff' | 'Pending';
+}
+
+const APPS: DemoApp[] = [
+  {
+    ns: 'shop',
+    name: 'frontend',
+    kind: 'Deployment',
+    replicas: 4,
+    containers: ['web'],
+    image: 'shop/frontend:2.4.1',
+    cpu: 0.25,
+    mem: 256 * MiB,
+    service: true,
+    ingress: 'shop.example.com',
+  },
+  {
+    ns: 'shop',
+    name: 'cart',
+    kind: 'Deployment',
+    replicas: 3,
+    containers: ['api'],
+    image: 'shop/cart:1.9.0',
+    cpu: 0.3,
+    mem: 384 * MiB,
+    service: true,
+  },
+  {
+    ns: 'shop',
+    name: 'checkout',
+    kind: 'Deployment',
+    replicas: 3,
+    containers: ['api', 'envoy'],
+    image: 'shop/checkout:3.1.0',
+    cpu: 0.4,
+    mem: 512 * MiB,
+    service: true,
+  },
+  {
+    ns: 'shop',
+    name: 'payment',
+    kind: 'Deployment',
+    replicas: 2,
+    containers: ['api'],
+    image: 'shop/payment:1.2.7',
+    cpu: 0.2,
+    mem: 256 * MiB,
+    service: true,
+    broken: 'CrashLoopBackOff',
+  },
+  {
+    ns: 'shop',
+    name: 'redis',
+    kind: 'StatefulSet',
+    replicas: 3,
+    containers: ['redis'],
+    image: 'redis:7.4',
+    cpu: 0.15,
+    mem: 1 * GiB,
+    service: true,
+  },
+  {
+    ns: 'shop',
+    name: 'email-digest',
+    kind: 'CronJob',
+    replicas: 1,
+    containers: ['job'],
+    image: 'shop/digest:0.4.0',
+    cpu: 0.1,
+    mem: 128 * MiB,
+  },
+  {
+    ns: 'catalog',
+    name: 'catalog-api',
+    kind: 'Deployment',
+    replicas: 3,
+    containers: ['api'],
+    image: 'catalog/api:5.0.2',
+    cpu: 0.5,
+    mem: 768 * MiB,
+    service: true,
+    ingress: 'api.example.com',
+  },
+  {
+    ns: 'catalog',
+    name: 'search',
+    kind: 'Deployment',
+    replicas: 2,
+    containers: ['search'],
+    image: 'catalog/search:1.0.0',
+    cpu: 0.6,
+    mem: 1.5 * GiB,
+    service: true,
+  },
+  {
+    ns: 'catalog',
+    name: 'postgres',
+    kind: 'StatefulSet',
+    replicas: 2,
+    containers: ['postgres', 'exporter'],
+    image: 'postgres:17',
+    cpu: 0.7,
+    mem: 2 * GiB,
+    service: true,
+  },
+  {
+    ns: 'catalog',
+    name: 'image-resizer',
+    kind: 'Deployment',
+    replicas: 2,
+    containers: ['worker'],
+    image: 'catalog/resizer:9.9.9-typo',
+    cpu: 0.2,
+    mem: 256 * MiB,
+    broken: 'ImagePullBackOff',
+  },
+  {
+    ns: 'data',
+    name: 'kafka',
+    kind: 'StatefulSet',
+    replicas: 3,
+    containers: ['kafka'],
+    image: 'apache/kafka:3.9',
+    cpu: 0.8,
+    mem: 3 * GiB,
+    service: true,
+  },
+  {
+    ns: 'data',
+    name: 'etl-worker',
+    kind: 'Deployment',
+    replicas: 4,
+    containers: ['worker'],
+    image: 'data/etl:2.2.0',
+    cpu: 1.2,
+    mem: 2 * GiB,
+  },
+  {
+    ns: 'data',
+    name: 'spark-driver',
+    kind: 'Deployment',
+    replicas: 1,
+    containers: ['driver'],
+    image: 'data/spark:3.5',
+    cpu: 2,
+    mem: 6 * GiB,
+    broken: 'Pending',
+  },
+  {
+    ns: 'monitoring',
+    name: 'prometheus',
+    kind: 'StatefulSet',
+    replicas: 1,
+    containers: ['prometheus', 'config-reloader'],
+    image: 'prom/prometheus:v3.1.0',
+    cpu: 0.9,
+    mem: 4 * GiB,
+    service: true,
+  },
+  {
+    ns: 'monitoring',
+    name: 'kube-state-metrics',
+    kind: 'Deployment',
+    replicas: 1,
+    containers: ['kube-state-metrics'],
+    image: 'kube-state-metrics:v2.14.0',
+    cpu: 0.05,
+    mem: 128 * MiB,
+    service: true,
+  },
+  {
+    ns: 'monitoring',
+    name: 'node-exporter',
+    kind: 'DaemonSet',
+    replicas: 0,
+    containers: ['node-exporter'],
+    image: 'prom/node-exporter:v1.8.2',
+    cpu: 0.02,
+    mem: 32 * MiB,
+    service: true,
+  },
+  {
+    ns: 'monitoring',
+    name: 'loki',
+    kind: 'StatefulSet',
+    replicas: 1,
+    containers: ['loki'],
+    image: 'grafana/loki:3.3.0',
+    cpu: 0.4,
+    mem: 1 * GiB,
+    service: true,
+  },
+  {
+    ns: 'monitoring',
+    name: 'alloy',
+    kind: 'DaemonSet',
+    replicas: 0,
+    containers: ['alloy'],
+    image: 'grafana/alloy:v1.5.0',
+    cpu: 0.08,
+    mem: 192 * MiB,
+  },
+  {
+    ns: 'ingress-nginx',
+    name: 'ingress-nginx-controller',
+    kind: 'Deployment',
+    replicas: 2,
+    containers: ['controller'],
+    image: 'ingress-nginx/controller:v1.12.0',
+    cpu: 0.2,
+    mem: 256 * MiB,
+    service: true,
+  },
+  {
+    ns: 'kube-system',
+    name: 'coredns',
+    kind: 'Deployment',
+    replicas: 2,
+    containers: ['coredns'],
+    image: 'coredns:1.11.3',
+    cpu: 0.05,
+    mem: 64 * MiB,
+    service: true,
+  },
+  {
+    ns: 'kube-system',
+    name: 'kube-proxy',
+    kind: 'DaemonSet',
+    replicas: 0,
+    containers: ['kube-proxy'],
+    image: 'kube-proxy:v1.32.0',
+    cpu: 0.02,
+    mem: 48 * MiB,
+  },
+  {
+    ns: 'kube-system',
+    name: 'aws-node',
+    kind: 'DaemonSet',
+    replicas: 0,
+    containers: ['aws-node', 'aws-eks-nodeagent'],
+    image: 'amazon-k8s-cni:v1.19.0',
+    cpu: 0.03,
+    mem: 64 * MiB,
+  },
+  {
+    ns: 'kube-system',
+    name: 'ebs-csi-controller',
+    kind: 'Deployment',
+    replicas: 2,
+    containers: ['ebs-plugin', 'csi-provisioner'],
+    image: 'aws-ebs-csi-driver:v1.37.0',
+    cpu: 0.02,
+    mem: 96 * MiB,
+  },
+];
+
+const NODES = [
+  {
+    name: 'ip-10-0-1-21.eu-west-1.compute.internal',
+    zone: 'eu-west-1a',
+    type: 'm6i.2xlarge',
+    pool: 'general',
+    cpu: 8,
+    mem: 32 * GiB,
+  },
+  {
+    name: 'ip-10-0-1-87.eu-west-1.compute.internal',
+    zone: 'eu-west-1a',
+    type: 'm6i.2xlarge',
+    pool: 'general',
+    cpu: 8,
+    mem: 32 * GiB,
+  },
+  {
+    name: 'ip-10-0-2-14.eu-west-1.compute.internal',
+    zone: 'eu-west-1b',
+    type: 'm6i.2xlarge',
+    pool: 'general',
+    cpu: 8,
+    mem: 32 * GiB,
+  },
+  {
+    name: 'ip-10-0-2-133.eu-west-1.compute.internal',
+    zone: 'eu-west-1b',
+    type: 'm6i.xlarge',
+    pool: 'general',
+    cpu: 4,
+    mem: 16 * GiB,
+    pressure: 'MemoryPressure',
+  },
+  {
+    name: 'ip-10-0-3-40.eu-west-1.compute.internal',
+    zone: 'eu-west-1c',
+    type: 'r6i.2xlarge',
+    pool: 'data',
+    cpu: 8,
+    mem: 64 * GiB,
+  },
+  {
+    name: 'ip-10-0-3-201.eu-west-1.compute.internal',
+    zone: 'eu-west-1c',
+    type: 'r6i.2xlarge',
+    pool: 'data',
+    cpu: 8,
+    mem: 64 * GiB,
+  },
+  {
+    name: 'ip-10-0-3-77.eu-west-1.compute.internal',
+    zone: 'eu-west-1c',
+    type: 'm6i.large',
+    pool: 'general',
+    cpu: 2,
+    mem: 8 * GiB,
+    notReady: true,
+  },
+];
+
+export const DEMO_CLUSTERS = ['demo-eks-prod', 'demo-eks-staging'];
+
+const suffix = (r: () => number, n: number) =>
+  Array.from({ length: n }, () => 'bcdfghjklmnpqrstvwxz2456789'[Math.floor(r() * 27)]).join('');
+
+export function demoInstantData(cluster = DEMO_CLUSTERS[0]): InstantResult {
+  const r = rng(cluster.length * 7919 + 17);
+  const out: InstantResult = {};
+  const push = (key: string, labels: Record<string, string>, value = 1) => {
+    (out[key] ??= [] as InstantSample[]).push({ labels, value });
+  };
+  const scale = cluster === DEMO_CLUSTERS[0] ? 1 : 0.5;
+  const nodes = NODES.slice(0, scale === 1 ? NODES.length : 4);
+
+  nodes.forEach((n, i) => {
+    push('nodeInfo', {
+      node: n.name,
+      internal_ip: `10.0.${Math.floor(i / 2) + 1}.${20 + i * 13}`,
+      kubelet_version: 'v1.32.1-eks-5d632ec',
+      os_image: 'Amazon Linux 2023.6.20250115',
+      kernel_version: '6.1.124-134.200.amzn2023.x86_64',
+      container_runtime_version: 'containerd://1.7.25',
+    });
+    push('nodeLabels', {
+      node: n.name,
+      label_topology_kubernetes_io_zone: n.zone,
+      label_node_kubernetes_io_instance_type: n.type,
+      label_eks_amazonaws_com_nodegroup: n.pool,
+    });
+    if (!n.notReady) {
+      push('nodeCond', { node: n.name, condition: 'Ready' });
+    }
+    if (n.pressure) {
+      push('nodeCond', { node: n.name, condition: n.pressure });
+    }
+    push('nodeAlloc', { node: n.name, resource: 'cpu' }, n.cpu - 0.1);
+    push('nodeAlloc', { node: n.name, resource: 'memory' }, n.mem * 0.92);
+    push('nodeAlloc', { node: n.name, resource: 'pods' }, 58);
+  });
+  const readyNodes = nodes.filter((n) => !n.notReady);
+
+  let ipSeq = 10;
+  let nodeCursor = 0;
+  for (const app of APPS) {
+    const replicas =
+      app.kind === 'DaemonSet' ? readyNodes.length : Math.max(1, Math.round(app.replicas * (scale === 1 ? 1 : 0.67)));
+    const rsName = `${app.name}-${suffix(r, 9)}`;
+    const jobName = `${app.name}-${29000000 + Math.floor(r() * 99999)}`;
+
+    if (app.kind === 'Deployment') {
+      push('rsOwner', { namespace: app.ns, replicaset: rsName, owner_kind: 'Deployment', owner_name: app.name });
+      push('deploySpec', { namespace: app.ns, deployment: app.name }, replicas);
+    } else if (app.kind === 'StatefulSet') {
+      push('stsSpec', { namespace: app.ns, statefulset: app.name }, replicas);
+    } else if (app.kind === 'DaemonSet') {
+      push('dsSpec', { namespace: app.ns, daemonset: app.name }, replicas);
+    } else {
+      push('jobOwner', { namespace: app.ns, job_name: jobName, owner_kind: 'CronJob', owner_name: app.name });
+    }
+
+    let readyCount = 0;
+    const podNames: string[] = [];
+    for (let i = 0; i < replicas; i++) {
+      const name =
+        app.kind === 'StatefulSet'
+          ? `${app.name}-${i}`
+          : app.kind === 'CronJob'
+            ? `${jobName}-${suffix(r, 5)}`
+            : app.kind === 'DaemonSet'
+              ? `${app.name}-${suffix(r, 5)}`
+              : `${rsName}-${suffix(r, 5)}`;
+      podNames.push(name);
+      const node =
+        app.kind === 'DaemonSet'
+          ? readyNodes[i]
+          : app.ns === 'data' && app.name !== 'spark-driver'
+            ? readyNodes[readyNodes.length - 1 - (i % 2)]
+            : readyNodes[nodeCursor++ % readyNodes.length];
+      const brokenPod = app.broken && i === 0;
+      const pending = brokenPod && app.broken === 'Pending';
+      const completed = app.kind === 'CronJob';
+      const podIp = `10.0.${100 + Math.floor(ipSeq / 250)}.${ipSeq++ % 250}`;
+
+      push('podInfo', {
+        namespace: app.ns,
+        pod: name,
+        node: pending ? '' : node.name,
+        pod_ip: pending ? '' : podIp,
+        host_ip: pending ? '' : '10.0.0.1',
+        created_by_kind: app.kind === 'Deployment' ? 'ReplicaSet' : app.kind === 'CronJob' ? 'Job' : app.kind,
+        created_by_name: app.kind === 'Deployment' ? rsName : app.kind === 'CronJob' ? jobName : app.name,
+      });
+      const phase = pending ? 'Pending' : completed ? 'Succeeded' : 'Running';
+      push('podPhase', { namespace: app.ns, pod: name, phase });
+      const ready = !brokenPod && !completed;
+      push('podReady', { namespace: app.ns, pod: name }, ready ? 1 : 0);
+      if (ready) {
+        readyCount++;
+      }
+      if (!pending && app.service) {
+        push('endpoints', { namespace: app.ns, endpoint: app.name, ip: podIp });
+      }
+
+      app.containers.forEach((c, ci) => {
+        const main = ci === 0;
+        const reqCpu = main ? app.cpu : 0.05;
+        const reqMem = main ? app.mem : 64 * MiB;
+        const k = { namespace: app.ns, pod: name, container: c };
+        push('ctrInfo', { ...k, image: main ? app.image : `${c}:latest` });
+        push('ctrReady', k, ready ? 1 : 0);
+        push(
+          'ctrRestarts',
+          k,
+          brokenPod && app.broken === 'CrashLoopBackOff' ? 47 : r() < 0.08 ? Math.floor(r() * 9) : 0
+        );
+        if (brokenPod && main && !pending) {
+          push('ctrWaiting', { ...k, reason: app.broken! });
+        }
+        push('ctrRequests', { ...k, resource: 'cpu' }, reqCpu);
+        push('ctrRequests', { ...k, resource: 'memory' }, reqMem);
+        push('ctrLimits', { ...k, resource: 'memory' }, reqMem * 1.5);
+        if (main && r() < 0.5) {
+          push('ctrLimits', { ...k, resource: 'cpu' }, reqCpu * 2);
+        }
+        if (!pending && !completed && !(brokenPod && app.broken === 'ImagePullBackOff')) {
+          const hot = app.name === 'search' ? 1.6 : 1;
+          push('ctrCpu', k, reqCpu * (0.2 + r() * 1.1) * hot);
+          push('ctrMem', k, reqMem * (0.35 + r() * 0.75) * (app.name === 'search' ? 1.35 : 1));
+        }
+      });
+    }
+
+    if (app.kind === 'Deployment') {
+      push('deployReady', { namespace: app.ns, deployment: app.name }, readyCount);
+    } else if (app.kind === 'StatefulSet') {
+      push('stsReady', { namespace: app.ns, statefulset: app.name }, readyCount);
+    } else if (app.kind === 'DaemonSet') {
+      push('dsReady', { namespace: app.ns, daemonset: app.name }, readyCount);
+    }
+
+    if (app.service) {
+      push('svcInfo', {
+        namespace: app.ns,
+        service: app.name,
+        cluster_ip: `172.20.${Math.floor(r() * 250)}.${Math.floor(r() * 250)}`,
+      });
+      push('svcType', {
+        namespace: app.ns,
+        service: app.name,
+        type: app.name === 'ingress-nginx-controller' ? 'LoadBalancer' : 'ClusterIP',
+      });
+    }
+    if (app.ingress) {
+      push('ingress', {
+        namespace: app.ns,
+        ingress: app.name,
+        host: app.ingress,
+        path: '/',
+        service_name: app.name,
+        service_port: '80',
+      });
+    }
+  }
+  return out;
+}
+
+/** Smooth noisy series for the detail charts. */
+export function demoSeries(
+  names: Array<{ name: string; base: number; flat?: boolean }>,
+  from: number,
+  to: number,
+  stepMs: number
+): DataFrame[] {
+  const r = rng(Math.floor(from / 1e6));
+  return names.map(({ name, base, flat }, idx) => {
+    const times: number[] = [];
+    const values: number[] = [];
+    let v = base;
+    for (let t = from; t <= to; t += stepMs) {
+      times.push(t);
+      if (!flat) {
+        v = Math.max(0, v + (r() - 0.5) * base * 0.15 + (base - v) * 0.1);
+        values.push(v * (1 + 0.25 * Math.sin(t / 3.6e6 + idx)));
+      } else {
+        values.push(base);
+      }
+    }
+    return createDataFrame({
+      refId: name,
+      fields: [
+        { name: 'Time', type: FieldType.time, values: times },
+        { name: 'Value', type: FieldType.number, values, config: { displayNameFromDS: name } },
+      ],
+    });
+  });
+}
+
+const LOG_TEMPLATES = [
+  'level=info msg="request completed" method=GET path=/api/v1/items status=200 duration_ms=%d',
+  'level=info msg="request completed" method=POST path=/api/v1/cart status=201 duration_ms=%d',
+  'level=debug msg="cache hit" key=item:%d',
+  'level=warn msg="slow upstream response" upstream=catalog-api duration_ms=%d',
+  'level=info msg="healthcheck ok"',
+  'level=error msg="connection refused" upstream=postgres:5432 retry=%d',
+];
+
+export function demoLogs(pod: string, from: number, to: number, broken: boolean) {
+  const r = rng(pod.length * 131);
+  const lines = [];
+  const count = 120;
+  for (let i = 0; i < count; i++) {
+    const t = to - ((to - from) * i) / count;
+    let tpl = LOG_TEMPLATES[Math.floor(r() * (LOG_TEMPLATES.length - 1))];
+    if (broken && r() < 0.4) {
+      tpl = LOG_TEMPLATES[LOG_TEMPLATES.length - 1];
+    }
+    lines.push({ t, line: tpl.replace('%d', String(Math.floor(r() * 900) + 3)), labels: { pod } });
+  }
+  return lines;
+}

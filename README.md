@@ -1,0 +1,83 @@
+# Kubernetes Explorer for Grafana
+
+A Grafana app plugin that shows **what is running on a Kubernetes cluster and how it is built**, visually, from the
+metrics and logs you already collect — in the spirit of the Kubernetes views of Datadog, New Relic or Grafana Cloud.
+
+No agent and no Kubernetes API access: everything is rebuilt from **kube-state-metrics**, **cAdvisor** and, optionally,
+**Loki**, through Grafana's own datasources (auth and permissions included).
+
+| Overview                                   | Cluster map                                      |
+| ------------------------------------------ | ------------------------------------------------ |
+| ![Overview](docs/screenshots/overview.png) | ![Cluster map](docs/screenshots/cluster-map.png) |
+| **Topology**                               | **Pod drill-down**                               |
+| ![Topology](docs/screenshots/topology.png) | ![Pod metrics](docs/screenshots/pod-metrics.png) |
+
+## Features
+
+- **Overview** — nodes / pods / workloads health, capacity (usage vs requests vs allocatable), a _needs attention_ list
+  (CrashLoopBackOff, ImagePullBackOff, Pending, NotReady nodes, degraded workloads), namespaces and top pods.
+- **Cluster map** — honeycomb of pods grouped by node / namespace / workload / zone, colored by status, CPU, memory or
+  restarts; node map mode.
+- **Topology** — per namespace: Ingress → Service → Workload → Pods with links and path highlighting.
+- **Explorer** — sortable tables of workloads, pods, nodes, services and ingresses.
+- **Detail drawer** — status, containers, requests/limits, placement, Grafana time series (CPU, memory, network),
+  pod logs and Kubernetes events from Loki, links to Explore.
+- Multi-cluster selector, namespace / text filters, auto refresh; every view and selection lives in the URL.
+- **Demo mode** with a generated cluster, to try the app or develop without a cluster.
+
+## Data requirements
+
+| Source                                | Metrics / labels                                                                                                                                                                                                             | Used for                                                                |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| kube-state-metrics v2+ (**required**) | `kube_pod_info`, `kube_pod_status_*`, `kube_pod_container_*`, `kube_node_*`, `kube_deployment_*`, `kube_statefulset_*`, `kube_daemonset_*`, `kube_replicaset_owner`, `kube_job_owner`, `kube_service_*`, `kube_ingress_path` | Inventory, status, ownership, requests/limits                           |
+| kube-state-metrics, optional          | `kube_endpoint_address`                                                                                                                                                                                                      | Exact Service → Pod links (otherwise inferred from names, shown dashed) |
+| kube-state-metrics, optional          | `kube_node_labels` with `--metric-labels-allowlist=nodes=[topology.kubernetes.io/zone,node.kubernetes.io/instance-type,eks.amazonaws.com/nodegroup,karpenter.sh/nodepool]`                                                   | Zone / instance type / node pool                                        |
+| cAdvisor (kubelet)                    | `container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`, `container_network_*`                                                                                                                             | Usage, heat maps, charts                                                |
+| Loki, optional                        | streams labelled `namespace`, `pod` (configurable)                                                                                                                                                                           | Pod logs                                                                |
+| Loki, optional                        | Kubernetes events (e.g. Alloy `loki.source.kubernetes_events`)                                                                                                                                                               | Events tab                                                              |
+
+All series must share a cluster label (default `cluster`) to use the cluster selector; leave it empty for one cluster.
+
+## Configuration
+
+_Administration → Plugins and data → Plugins → Kubernetes Explorer → Configuration_:
+
+- **Metrics datasource** (Prometheus, Mimir, VictoriaMetrics, Thanos) — then **Test metrics** to see what is available.
+- **Logs datasource** (Loki), **pod log selector** (`{namespace="$namespace", pod="$pod"}` by default) and optional
+  **events query** (placeholders `$namespace`, `$name`, `$cluster`).
+- **Cluster label** and **extra kube-state-metrics matchers** (e.g. `job="kube-state-metrics"`).
+
+When provisioning the app, escape the placeholders as `$$namespace`: Grafana expands `$var` in provisioning files.
+
+## Development
+
+Requires Node.js 24 (see `.nvmrc`) and Docker.
+
+```bash
+npm install
+npm run dev          # build + watch
+npm run server       # Grafana 13 on http://localhost:3000, app provisioned in demo mode
+npm run test:ci      # unit tests
+npm run typecheck && npm run lint
+npm run e2e          # Playwright, against the running server
+npm run build        # production build in dist/
+```
+
+Code layout:
+
+```
+src/
+  api/          datasource calls (/api/ds/query), PromQL, snapshot builder, demo data
+  hooks/        shared cluster state (cluster, filters, selection) kept in the URL
+  components/   hex map, detail drawer, charts (PanelRenderer), logs, tables, config page
+  pages/        Overview, ClusterMap, Topology, Explorer
+```
+
+The core is `src/api/snapshot.ts`: a pure function turning raw samples into nodes, pods, workloads, services and
+ingresses, shared by the live and the demo providers and covered by unit tests.
+
+## Limitations
+
+- Instant snapshot of the cluster: history is only available in the drawer charts.
+- Large clusters (several thousand pods) are fully loaded in the browser; filter by namespace if it gets slow.
+- Objects that kube-state-metrics does not expose (ConfigMaps, NetworkPolicies, CRDs…) are not shown.

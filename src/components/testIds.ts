@@ -1,0 +1,12 @@
+export const testIds = {
+  appConfig: {
+    container: 'data-testid ac-container',
+    demoMode: 'data-testid ac-demo-mode',
+    submit: 'data-testid ac-submit-form',
+  },
+  overview: { container: 'data-testid k8s-overview' },
+  map: { container: 'data-testid k8s-map' },
+  topology: { container: 'data-testid k8s-topology' },
+  explorer: { container: 'data-testid k8s-explorer' },
+  drawer: { container: 'data-testid k8s-drawer' },
+};

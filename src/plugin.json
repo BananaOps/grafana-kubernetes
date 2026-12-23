@@ -1,0 +1,72 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/developers/plugins/plugin.schema.json",
+  "type": "app",
+  "name": "Kubernetes Explorer",
+  "id": "bananaops-kubernetesexplorer-app",
+  "info": {
+    "keywords": ["app", "kubernetes", "k8s", "topology", "cluster", "prometheus", "loki"],
+    "description": "Visual Kubernetes explorer for Grafana: cluster overview, honeycomb maps, topology and drill-down built from kube-state-metrics, cAdvisor and Loki.",
+    "author": {
+      "name": "Bananaops"
+    },
+    "logos": {
+      "small": "img/logo.svg",
+      "large": "img/logo.svg"
+    },
+    "screenshots": [],
+    "version": "%VERSION%",
+    "updated": "%TODAY%",
+    "links": [
+      {
+        "name": "Source",
+        "url": "https://github.com/BananaOps/grafana-kubernetes"
+      }
+    ]
+  },
+  "includes": [
+    {
+      "type": "page",
+      "name": "Overview",
+      "path": "/a/%PLUGIN_ID%/overview",
+      "addToNav": true,
+      "defaultNav": true,
+      "icon": "apps"
+    },
+    {
+      "type": "page",
+      "name": "Cluster map",
+      "path": "/a/%PLUGIN_ID%/map",
+      "addToNav": true,
+      "defaultNav": false,
+      "icon": "gf-grid"
+    },
+    {
+      "type": "page",
+      "name": "Topology",
+      "path": "/a/%PLUGIN_ID%/topology",
+      "addToNav": true,
+      "defaultNav": false,
+      "icon": "sitemap"
+    },
+    {
+      "type": "page",
+      "name": "Explorer",
+      "path": "/a/%PLUGIN_ID%/explorer",
+      "addToNav": true,
+      "defaultNav": false,
+      "icon": "list-ul"
+    },
+    {
+      "type": "page",
+      "icon": "cog",
+      "name": "Configuration",
+      "path": "/plugins/%PLUGIN_ID%",
+      "role": "Admin",
+      "addToNav": true
+    }
+  ],
+  "dependencies": {
+    "grafanaDependency": ">=13.2.0",
+    "plugins": []
+  }
+}
