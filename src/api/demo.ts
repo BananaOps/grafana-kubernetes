@@ -510,7 +510,65 @@ export function demoInstantData(cluster = DEMO_CLUSTERS[0]): InstantResult {
       });
     }
   }
+  demoGitOps(scale === 1).forEach(([key, labels]) => push(key, labels));
   return out;
+}
+
+/** Applications deployed by Argo CD (production only), platform deployed by Flux. */
+function demoGitOps(argo: boolean): Array<['argoApps' | 'fluxObjects', Record<string, string>]> {
+  const app = (name: string, ns: string, labels: Record<string, string> = {}): Record<string, string> => ({
+    namespace: 'argocd',
+    name,
+    project: ns,
+    repo: `https://github.com/example/${ns}-deploy`,
+    dest_server: 'https://kubernetes.default.svc',
+    dest_namespace: ns,
+    sync_status: 'Synced',
+    health_status: 'Healthy',
+    autosync_enabled: 'true',
+    phase: 'Succeeded',
+    ...labels,
+  });
+  const flux = (kind: string, name: string, labels: Record<string, string> = {}): Record<string, string> => ({
+    customresource_kind: kind,
+    exported_namespace: 'flux-system',
+    name,
+    ready: 'True',
+    ...labels,
+  });
+  const revision = 'main@sha1:4f2c9e1b7a30d85c6e1f92b4a7d0c83e5b6f1a29';
+  const apps = [
+    app('frontend', 'shop'),
+    app('cart', 'shop'),
+    app('checkout', 'shop', { sync_status: 'OutOfSync', autosync_enabled: 'false' }),
+    app('payment', 'shop', { health_status: 'Degraded' }),
+    app('catalog', 'catalog', { health_status: 'Progressing' }),
+    app('data-platform', 'data', { sync_status: 'OutOfSync', phase: 'Failed' }),
+  ];
+  const resources = [
+    flux('GitRepository', 'platform', { url: 'https://github.com/example/platform', revision }),
+    flux('HelmRepository', 'prometheus-community', { url: 'https://prometheus-community.github.io/helm-charts' }),
+    flux('HelmRepository', 'ingress-nginx', { url: 'https://kubernetes.github.io/ingress-nginx' }),
+    flux('Kustomization', 'cluster-addons', { source_name: 'platform', revision }),
+    flux('Kustomization', 'policies', { source_name: 'platform', revision, suspended: 'true' }),
+    flux('HelmRelease', 'kube-prometheus-stack', {
+      exported_namespace: 'monitoring',
+      chart_name: 'kube-prometheus-stack',
+      chart_source_name: 'prometheus-community',
+      revision: '65.1.0',
+    }),
+    flux('HelmRelease', 'ingress-nginx', {
+      exported_namespace: 'ingress-nginx',
+      chart_name: 'ingress-nginx',
+      chart_source_name: 'ingress-nginx',
+      revision: '4.11.3',
+      ready: 'False',
+    }),
+  ];
+  return [
+    ...(argo ? apps : []).map((l): ['argoApps', Record<string, string>] => ['argoApps', l]),
+    ...resources.map((l): ['fluxObjects', Record<string, string>] => ['fluxObjects', l]),
+  ];
 }
 
 /** Smooth noisy series for the detail charts. */

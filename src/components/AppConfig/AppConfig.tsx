@@ -25,6 +25,8 @@ const CHECKS: Check[] = [
   { label: 'kube-state-metrics: endpoints (service links)', expr: 'count(kube_endpoint_address)', required: false },
   { label: 'kube-state-metrics: ingresses', expr: 'count(kube_ingress_path)', required: false },
   { label: 'kube-state-metrics: node labels (zone, pool)', expr: 'count(kube_node_labels)', required: false },
+  { label: 'Argo CD: applications', expr: 'count(argocd_app_info)', required: false },
+  { label: 'kube-state-metrics: Flux resources', expr: 'count(gotk_resource_info)', required: false },
 ];
 
 const AppConfig = ({ plugin }: AppConfigProps) => {

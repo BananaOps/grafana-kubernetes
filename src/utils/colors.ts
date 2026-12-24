@@ -6,6 +6,9 @@ export function healthColor(theme: GrafanaTheme2, h: Health): string {
   return healthStyle(theme, h).fill;
 }
 
+/** Sort order, worst first */
+export const HEALTH_RANK: Record<Health, number> = { critical: 0, warning: 1, unknown: 2, ok: 3 };
+
 export const HEALTH_LABEL: Record<Health, string> = {
   ok: 'Healthy',
   warning: 'Warning',

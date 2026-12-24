@@ -9,6 +9,8 @@
  * Required exporters: kube-state-metrics (v2+) and cAdvisor (kubelet).
  */
 
+import { FLUX_KINDS } from './gitops';
+
 export interface QueryScope {
   clusterLabel?: string;
   cluster?: string;
@@ -82,6 +84,11 @@ export function snapshotQueries(scope: QueryScope): Record<string, string> {
     svcType: `max by (namespace, service, type) (kube_service_spec_type${s()})`,
     endpoints: `max by (namespace, endpoint, ip) (kube_endpoint_address${s()})`,
     ingress: `max by (namespace, ingress, host, path, service_name, service_port) (kube_ingress_path${s()})`,
+
+    // GitOps, optional. Not limited by the kube-state-metrics matchers: Argo CD exports its own
+    // metrics, and Flux resources often come from a second kube-state-metrics.
+    argoApps: `max by (namespace, exported_namespace, name, project, repo, dest_server, dest_namespace, sync_status, health_status, operation, phase, autosync_enabled) (argocd_app_info${sel(scope, [], false)})`,
+    fluxObjects: `max by (namespace, exported_namespace, customresource_kind, name, ready, suspended, revision, url, source_name, chart_name, chart_app_version, chart_source_name, chart_ref_name) (gotk_resource_info${sel(scope, [`customresource_kind=~"${FLUX_KINDS.join('|')}"`], false)})`,
   };
 }
 

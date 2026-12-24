@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- GitOps page: Argo CD applications (sync, health, destination) and Flux Kustomizations, HelmReleases and sources
+  (readiness, revision), worst first, with the workloads of the destination namespace. Needs `argocd_app_info` or
+  `gotk_resource_info`
+- Kubernetes logo as the icon of the app
 - Keyboard access to every object: map cells (arrow keys), topology boxes and pods, table rows and column sorting
 - Back closes the detail drawer, or returns to the previous object
 - Links keep the whole view: drawer tab and time range, cluster map options, topology switches, explorer list

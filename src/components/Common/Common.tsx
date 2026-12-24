@@ -2,7 +2,7 @@ import React, { useContext } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
-import { Health, WorkloadKind } from '../../types';
+import { GitOpsKind, Health, WorkloadKind } from '../../types';
 import { HEALTH_LABEL } from '../../utils/colors';
 import { barColor, barTrack, healthStyle, panel, RADIUS } from './tokens';
 import { formatPct, ratio } from '../../utils/format';
@@ -70,9 +70,16 @@ const KIND_ABBR: Record<string, string> = {
   Service: 'svc',
   Ingress: 'ing',
   Node: 'node',
+  Application: 'app',
+  Kustomization: 'ks',
+  HelmRelease: 'hr',
+  GitRepository: 'git',
+  OCIRepository: 'oci',
+  HelmRepository: 'helm',
+  Bucket: 'bucket',
 };
 
-export function KindTag({ kind }: { kind: WorkloadKind | 'Service' | 'Ingress' | 'Node' }) {
+export function KindTag({ kind }: { kind: WorkloadKind | GitOpsKind | 'Service' | 'Ingress' | 'Node' }) {
   const s = useStyles2(getStyles);
   return (
     <span className={s.kind} title={kind}>

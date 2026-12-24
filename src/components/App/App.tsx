@@ -9,6 +9,7 @@ import { AppSettings, resolveSettings } from '../../settings';
 const Overview = React.lazy(() => import('../../pages/Overview'));
 const ClusterMap = React.lazy(() => import('../../pages/ClusterMap'));
 const Topology = React.lazy(() => import('../../pages/Topology'));
+const GitOps = React.lazy(() => import('../../pages/GitOps'));
 const Explorer = React.lazy(() => import('../../pages/Explorer'));
 
 function App(props: AppRootProps<AppSettings>) {
@@ -20,6 +21,7 @@ function App(props: AppRootProps<AppSettings>) {
           <Route path={ROUTES.Overview} element={<Overview />} />
           <Route path={ROUTES.Map} element={<ClusterMap />} />
           <Route path={ROUTES.Topology} element={<Topology />} />
+          <Route path={ROUTES.GitOps} element={<GitOps />} />
           <Route path={ROUTES.Explorer} element={<Explorer />} />
           <Route path="*" element={<Navigate to={ROUTES.Overview} replace />} />
         </Routes>

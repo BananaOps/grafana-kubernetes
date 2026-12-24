@@ -9,13 +9,12 @@ import { DataTable } from '../components/Common/DataTable';
 import { podRatio } from '../components/Map/mapping';
 import { testIds } from '../components/testIds';
 import { useCluster, useUrlParam } from '../hooks/useCluster';
-import { ClusterSnapshot, Health, IngressInfo, NodeInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../types';
+import { ClusterSnapshot, IngressInfo, NodeInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../types';
+import { HEALTH_RANK } from '../utils/colors';
 import { formatBytes, formatCores, formatPct, ratio, shortNode } from '../utils/format';
 
 const TABS = ['workloads', 'pods', 'nodes', 'services', 'ingresses'] as const;
 type TabId = (typeof TABS)[number];
-
-const HEALTH_RANK: Record<Health, number> = { critical: 0, warning: 1, unknown: 2, ok: 3 };
 
 export default function Explorer() {
   return <ClusterPage testId={testIds.explorer.container}>{(snap) => <ExplorerBody snap={snap} />}</ClusterPage>;

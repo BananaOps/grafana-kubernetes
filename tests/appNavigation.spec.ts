@@ -37,6 +37,27 @@ test.describe('Kubernetes Explorer pages', () => {
     await expect(page.getByText('CrashLoopBackOff').first()).toBeVisible();
   });
 
+  test('gitops lists applications and links them to their source', async ({ gotoPage, page }) => {
+    await gotoPage(`/${ROUTES.GitOps}`);
+    const gitops = page.getByTestId(testIds.gitops.container);
+    const drawer = page.getByTestId(testIds.drawer.container);
+    await expect(gitops.getByText('Sync failed')).toBeVisible();
+    await gitops.getByRole('button', { name: 'kube-prometheus-stack', exact: true }).press('Enter');
+    await drawer.getByRole('button', { name: /prometheus-community/ }).click();
+    await expect(page).toHaveURL(/HelmRepository/);
+    await expect(drawer.getByText('Used by')).toBeVisible();
+  });
+
+  test('gitops filters by tool', async ({ gotoPage, page }) => {
+    await gotoPage(`/${ROUTES.GitOps}?tool=flux`);
+    const gitops = page.getByTestId(testIds.gitops.container);
+    await expect(gitops.getByText('Flux sources')).toBeVisible();
+    await expect(gitops.getByRole('button', { name: 'payment', exact: true })).toHaveCount(0);
+    await gitops.getByRole('radio', { name: 'Argo CD' }).check({ force: true });
+    await expect(gitops.getByRole('button', { name: 'payment', exact: true })).toBeVisible();
+    await expect(gitops.getByText('Flux sources')).toBeHidden();
+  });
+
   test('map cells work with the keyboard', async ({ gotoPage, page }) => {
     await gotoPage(`/${ROUTES.Map}`);
     const group = page
@@ -109,6 +130,7 @@ test.describe('Kubernetes Explorer pages', () => {
         [ROUTES.Overview, testIds.overview.container],
         [ROUTES.Map, testIds.map.container],
         [ROUTES.Topology, testIds.topology.container],
+        [ROUTES.GitOps, testIds.gitops.container],
         [ROUTES.Explorer, testIds.explorer.container],
       ]) {
         await gotoPage(`/${route}`);
