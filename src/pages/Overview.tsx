@@ -3,16 +3,16 @@ import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Icon, LinkButton, useStyles2, useTheme2 } from '@grafana/ui';
 import { ClusterPage } from '../components/Common/ClusterPage';
-import { HealthDot, Section, Stat, StatStrip, UsageBar } from '../components/Common/Common';
-import { barColor, barTrack, healthStyle, RADIUS } from '../components/Common/tokens';
+import { HealthDot, Section, Stat, StatStrip } from '../components/Common/Common';
+import { barColor, barTrack, healthStyle, RADIUS, textButton } from '../components/Common/tokens';
 import { HexMap } from '../components/Map/HexMap';
-import { nodeColor, NodeTooltip } from '../components/Map/mapping';
+import { nodeColor, nodeLabel, NodeTooltip } from '../components/Map/mapping';
 import { testIds } from '../components/testIds';
 import { ROUTES } from '../constants';
 import { useCluster } from '../hooks/useCluster';
 import { worstHealth } from '../api/snapshot';
 import { ClusterSnapshot, Health, Selection } from '../types';
-import { formatBytes, formatCores, formatPct, ratio, shortNode } from '../utils/format';
+import { formatBytes, formatCores, formatPct, plural, ratio, shortNode, sumDefined } from '../utils/format';
 import { prefixRoute } from '../utils/utils.routing';
 import { useLocation } from 'react-router-dom';
 
@@ -36,7 +36,6 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
   const { search } = useLocation();
 
   const stats = useMemo(() => {
-    const sum = (vals: Array<number | undefined>) => vals.reduce<number>((a, v) => a + (v ?? 0), 0);
     const pods = snap.pods;
     const byPhase = (ph: string) => pods.filter((p) => p.phase === ph).length;
     return {
@@ -46,13 +45,12 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
       pending: byPhase('Pending'),
       failed: byPhase('Failed') + pods.filter((p) => p.health === 'critical' && p.phase === 'Running').length,
       healthyWorkloads: snap.workloads.filter((w) => w.health === 'ok').length,
-      restarts: sum(pods.map((p) => p.restarts)),
-      cpuUsed: sum(snap.nodes.map((n) => n.usage.cpu)),
-      cpuReq: sum(snap.nodes.map((n) => n.requests.cpu)),
-      cpuAlloc: sum(snap.nodes.map((n) => n.allocatable.cpu)),
-      memUsed: sum(snap.nodes.map((n) => n.usage.memory)),
-      memReq: sum(snap.nodes.map((n) => n.requests.memory)),
-      memAlloc: sum(snap.nodes.map((n) => n.allocatable.memory)),
+      cpuUsed: sumDefined(snap.nodes.map((n) => n.usage.cpu)),
+      cpuReq: sumDefined(snap.nodes.map((n) => n.requests.cpu)),
+      cpuAlloc: sumDefined(snap.nodes.map((n) => n.allocatable.cpu)),
+      memUsed: sumDefined(snap.nodes.map((n) => n.usage.memory)),
+      memReq: sumDefined(snap.nodes.map((n) => n.requests.memory)),
+      memAlloc: sumDefined(snap.nodes.map((n) => n.allocatable.memory)),
     };
   }, [snap]);
 
@@ -92,7 +90,7 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
           (p.phase !== 'Running'
             ? p.phase
             : p.restarts >= 5
-              ? `${p.restarts} restarts`
+              ? plural(p.restarts, 'restart')
               : !p.ready
                 ? 'Not ready'
                 : 'High memory');
@@ -111,12 +109,12 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
   }, [snap]);
 
   const namespaces = useMemo(() => {
-    const m = new Map<string, { pods: number; workloads: number; cpu: number; mem: number; health: Health[] }>();
+    const m = new Map<string, { pods: number; workloads: number; cpu?: number; mem?: number; health: Health[] }>();
     for (const p of snap.pods) {
-      const e = m.get(p.namespace) ?? { pods: 0, workloads: 0, cpu: 0, mem: 0, health: [] };
+      const e = m.get(p.namespace) ?? { pods: 0, workloads: 0, health: [] };
       e.pods++;
-      e.cpu += p.usage.cpu ?? 0;
-      e.mem += p.usage.memory ?? 0;
+      e.cpu = sumDefined([e.cpu, p.usage.cpu]);
+      e.mem = sumDefined([e.mem, p.usage.memory]);
       e.health.push(p.health);
       m.set(p.namespace, e);
     }
@@ -126,12 +124,17 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
         e.workloads++;
       }
     }
-    return [...m.entries()].sort((a, b) => b[1].cpu - a[1].cpu);
+    return [...m.entries()].sort((a, b) => (b[1].cpu ?? 0) - (a[1].cpu ?? 0) || a[0].localeCompare(b[0]));
   }, [snap]);
-  const maxNsCpu = Math.max(...namespaces.map(([, e]) => e.cpu), 0.001);
+  const maxNsCpu = Math.max(...namespaces.map(([, e]) => e.cpu ?? 0), 0.001);
 
-  const topCpu = [...snap.pods].sort((a, b) => (b.usage.cpu ?? 0) - (a.usage.cpu ?? 0)).slice(0, 6);
-  const topMem = [...snap.pods].sort((a, b) => (b.usage.memory ?? 0) - (a.usage.memory ?? 0)).slice(0, 6);
+  const top = (by: 'cpu' | 'memory') =>
+    snap.pods
+      .filter((p) => p.usage[by] !== undefined)
+      .sort((a, b) => b.usage[by]! - a.usage[by]!)
+      .slice(0, 6);
+  const topCpu = top('cpu');
+  const topMem = top('memory');
 
   return (
     <div className={s.grid}>
@@ -143,7 +146,7 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
             total={snap.nodes.length}
             sub={
               stats.nodesReady === snap.nodes.length
-                ? `${stats.zones} zone${stats.zones > 1 ? 's' : ''}`
+                ? plural(stats.zones, 'zone')
                 : `${snap.nodes.length - stats.nodesReady} not ready`
             }
             tone={stats.nodesReady === snap.nodes.length ? undefined : 'critical'}
@@ -165,21 +168,23 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
             title="Healthy workloads"
             value={stats.healthyWorkloads}
             total={snap.workloads.length}
-            sub={`${namespaces.length} namespaces · ${snap.services.length} services`}
+            sub={`${plural(namespaces.length, 'namespace')} · ${plural(snap.services.length, 'service')}`}
           />
           <Stat
             title="CPU used"
             value={formatPct(ratio(stats.cpuUsed, stats.cpuAlloc))}
-            unit={`${formatCores(stats.cpuUsed)} / ${formatCores(stats.cpuAlloc)} cores`}
+            unit={stats.cpuUsed !== undefined && `${formatCores(stats.cpuUsed)} / ${formatCores(stats.cpuAlloc)} cores`}
             bar={ratio(stats.cpuUsed, stats.cpuAlloc)}
-            sub={`${formatPct(ratio(stats.cpuReq, stats.cpuAlloc))} requested`}
+            marker={ratio(stats.cpuReq, stats.cpuAlloc)}
+            sub={capacitySub(stats.cpuUsed, stats.cpuReq, stats.cpuAlloc)}
           />
           <Stat
             title="Memory used"
             value={formatPct(ratio(stats.memUsed, stats.memAlloc))}
-            unit={`${formatBytes(stats.memUsed)} / ${formatBytes(stats.memAlloc)}`}
+            unit={stats.memUsed !== undefined && `${formatBytes(stats.memUsed)} / ${formatBytes(stats.memAlloc)}`}
             bar={ratio(stats.memUsed, stats.memAlloc)}
-            sub={`${formatPct(ratio(stats.memReq, stats.memAlloc))} requested`}
+            marker={ratio(stats.memReq, stats.memAlloc)}
+            sub={capacitySub(stats.memUsed, stats.memReq, stats.memAlloc)}
           />
         </StatStrip>
       </div>
@@ -210,55 +215,53 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
         )}
       </Section>
 
-      <Section
-        title="Capacity"
-        actions={
-          <LinkButton
-            size="sm"
-            variant="secondary"
-            fill="text"
-            icon="arrow-right"
-            href={`${prefixRoute(ROUTES.Map)}${search}`}
-          >
-            Cluster map
-          </LinkButton>
-        }
-      >
-        <div className={s.capacity}>
-          <UsageBar
-            label="CPU"
-            used={stats.cpuUsed}
-            requested={stats.cpuReq}
-            capacity={stats.cpuAlloc}
-            format={formatCores}
+      <div className={s.stack}>
+        <Section
+          title="Nodes by CPU usage"
+          actions={
+            <LinkButton size="sm" variant="secondary" fill="text" icon="arrow-right" href={nodeMapUrl(search)}>
+              Cluster map
+            </LinkButton>
+          }
+        >
+          <HexMap
+            plain
+            radius={22}
+            groups={[
+              {
+                key: 'nodes',
+                name: 'Nodes by CPU usage',
+                emptyText: 'No nodes',
+                items: snap.nodes.map((n) => ({
+                  id: n.name,
+                  name: nodeLabel(n, 'cpu'),
+                  color: nodeColor(theme, n, 'cpu'),
+                  label: String(n.podCount),
+                  stroke: n.health !== 'ok' ? healthStyle(theme, n.health).stroke : undefined,
+                  tooltip: <NodeTooltip node={n} />,
+                  onClick: () => select({ type: 'node', id: n.name }),
+                })),
+              },
+            ]}
           />
-          <UsageBar
-            label="Memory"
-            used={stats.memUsed}
-            requested={stats.memReq}
-            capacity={stats.memAlloc}
-            format={formatBytes}
-          />
-        </div>
-        <HexMap
-          radius={22}
-          groups={[
-            {
-              key: 'nodes',
-              title: 'Nodes by CPU usage',
-              aside: 'label: pods',
-              items: snap.nodes.map((n) => ({
-                id: n.name,
-                color: nodeColor(theme, n, 'cpu'),
-                label: String(n.podCount),
-                stroke: n.health !== 'ok' ? healthStyle(theme, n.health).stroke : undefined,
-                tooltip: <NodeTooltip node={n} />,
-                onClick: () => select({ type: 'node', id: n.name }),
-              })),
-            },
-          ]}
-        />
-      </Section>
+          <div className={s.mapHint}>The number is the count of pods. Outlined nodes have a problem.</div>
+        </Section>
+
+        <Section title="Top pods">
+          <div className={s.tops}>
+            <TopList
+              title="CPU"
+              items={topCpu.map((p) => [p.id, p.name, p.namespace, formatCores(p.usage.cpu)])}
+              onSelect={(id) => select({ type: 'pod', id })}
+            />
+            <TopList
+              title="Memory"
+              items={topMem.map((p) => [p.id, p.name, p.namespace, formatBytes(p.usage.memory)])}
+              onSelect={(id) => select({ type: 'pod', id })}
+            />
+          </div>
+        </Section>
+      </div>
 
       <Section title="Namespaces">
         <div className={s.tableWrap}>
@@ -276,10 +279,10 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
               {namespaces.map(([ns, e]) => (
                 <tr key={ns} className={s.row} onClick={() => setNamespaces([ns])} title="Filter on this namespace">
                   <td>
-                    <span className={s.nsName}>
+                    <button type="button" className={s.nsName}>
                       <HealthDot health={worstHealth(...e.health)} size={15} />
                       {ns}
-                    </span>
+                    </button>
                   </td>
                   <td className={s.num}>{e.workloads}</td>
                   <td className={s.num}>{e.pods}</td>
@@ -287,7 +290,7 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
                     <div className={s.inlineBar}>
                       <span>{formatCores(e.cpu)}</span>
                       <div>
-                        <div style={{ width: `${(e.cpu / maxNsCpu) * 100}%` }} />
+                        <div style={{ width: `${((e.cpu ?? 0) / maxNsCpu) * 100}%` }} />
                       </div>
                     </div>
                   </td>
@@ -298,23 +301,22 @@ function OverviewBody({ snap }: { snap: ClusterSnapshot }) {
           </table>
         </div>
       </Section>
-
-      <Section title="Top pods">
-        <div className={s.tops}>
-          <TopList
-            title="CPU"
-            items={topCpu.map((p) => [p.id, p.name, p.namespace, formatCores(p.usage.cpu)])}
-            onSelect={(id) => select({ type: 'pod', id })}
-          />
-          <TopList
-            title="Memory"
-            items={topMem.map((p) => [p.id, p.name, p.namespace, formatBytes(p.usage.memory)])}
-            onSelect={(id) => select({ type: 'pod', id })}
-          />
-        </div>
-      </Section>
     </div>
   );
+}
+
+/** Node view of the cluster map, with the current filters. */
+function nodeMapUrl(search: string) {
+  const params = new URLSearchParams(search);
+  params.set('show', 'nodes');
+  params.set('color', 'cpu');
+  return `${prefixRoute(ROUTES.Map)}?${params}`;
+}
+
+/** Requests, or what is missing to know the usage. */
+function capacitySub(used?: number, requested?: number, allocatable?: number) {
+  const req = `${formatPct(ratio(requested, allocatable))} requested`;
+  return used === undefined ? `No cAdvisor metrics · ${req}` : req;
 }
 
 function TopList({
@@ -330,6 +332,7 @@ function TopList({
   return (
     <div className={s.topList}>
       <div className={s.topTitle}>{title}</div>
+      {items.length === 0 && <div className={s.noUsage}>No usage data: cAdvisor metrics are missing.</div>}
       {items.map(([id, name, ns, value]) => (
         <button key={id} className={s.top} onClick={() => onSelect(id)}>
           <span className={s.issueText}>
@@ -346,11 +349,12 @@ function TopList({
 const getStyles = (theme: GrafanaTheme2) => ({
   grid: css({
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(480px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 480px), 1fr))',
     gap: theme.spacing(2),
     alignItems: 'start',
   }),
-  stats: css({ gridColumn: '1 / -1' }),
+  stack: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(2), minWidth: 0 }),
+  stats: css({ gridColumn: '1 / -1', minWidth: 0 }),
   count: css({
     padding: '0 6px',
     borderRadius: RADIUS,
@@ -405,9 +409,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
     fontSize: theme.typography.bodySmall.fontSize,
     flexShrink: 0,
   }),
-  dim: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize, whiteSpace: 'nowrap' }),
-  capacity: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1.5), marginBottom: theme.spacing(2) }),
-  nsName: css({ display: 'inline-flex', alignItems: 'center', gap: theme.spacing(1) }),
+  mapHint: css({
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+    marginTop: theme.spacing(1.5),
+  }),
+  nsName: css({ ...textButton(theme), display: 'inline-flex', alignItems: 'center', gap: theme.spacing(1) }),
   tableWrap: css({ margin: theme.spacing(0, -2, -2), overflowX: 'auto' }),
   table: css({
     width: '100%',
@@ -446,6 +453,11 @@ const getStyles = (theme: GrafanaTheme2) => ({
     fontWeight: theme.typography.fontWeightMedium,
     paddingBottom: theme.spacing(0.5),
     borderBottom: `1px solid ${theme.colors.border.weak}`,
+  }),
+  noUsage: css({
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+    padding: theme.spacing(1, 0),
   }),
   top: css({
     all: 'unset',

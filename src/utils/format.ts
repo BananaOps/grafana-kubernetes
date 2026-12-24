@@ -27,6 +27,17 @@ export function formatBytes(v?: number): string {
   return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
 }
 
+/** "1 pod", "0 pods", "2 ingresses" */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** Sum of the known values, undefined when there is none: missing data is not zero. */
+export function sumDefined(values: Array<number | undefined>): number | undefined {
+  const known = values.filter((v): v is number => v !== undefined && !Number.isNaN(v));
+  return known.length ? known.reduce((a, v) => a + v, 0) : undefined;
+}
+
 export function ratio(a?: number, b?: number): number | undefined {
   if (a === undefined || !b) {
     return undefined;

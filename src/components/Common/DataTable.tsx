@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Icon, useStyles2 } from '@grafana/ui';
+import { textButton } from './tokens';
 
 export interface Column<T> {
   id: string;
@@ -10,9 +11,11 @@ export interface Column<T> {
   sortValue?: (row: T) => string | number | undefined;
   align?: 'left' | 'right';
   width?: string | number;
+  /** The cell holds the button that opens the row, for keyboard and screen reader users */
+  opensRow?: boolean;
 }
 
-/** Minimal sortable table, rows are clickable. */
+/** Minimal sortable table. Rows are clickable, through the button of the `opensRow` column for the keyboard. */
 export function DataTable<T>({
   rows,
   columns,
@@ -54,7 +57,8 @@ export function DataTable<T>({
   }, [rows, columns, sort]);
 
   return (
-    <div className={s.wrap}>
+    // Without rows to focus, the box itself takes the focus so that the keyboard can scroll it.
+    <div className={s.wrap} tabIndex={onRowClick ? undefined : 0}>
       <table className={s.table}>
         <thead>
           <tr>
@@ -62,14 +66,20 @@ export function DataTable<T>({
               <th
                 key={c.id}
                 style={{ width: c.width, textAlign: c.align }}
-                className={cx(c.sortValue && s.sortable)}
-                onClick={() =>
-                  c.sortValue && setSort({ id: c.id, desc: sort?.id === c.id ? !sort.desc : c.align === 'right' })
-                }
                 aria-sort={sort?.id === c.id ? (sort.desc ? 'descending' : 'ascending') : undefined}
               >
-                {c.header}
-                {sort?.id === c.id && <Icon name={sort.desc ? 'arrow-down' : 'arrow-up'} size="xs" />}
+                {c.sortValue ? (
+                  <button
+                    type="button"
+                    className={s.sort}
+                    onClick={() => setSort({ id: c.id, desc: sort?.id === c.id ? !sort.desc : c.align === 'right' })}
+                  >
+                    {c.header}
+                    {sort?.id === c.id && <Icon name={sort.desc ? 'arrow-down' : 'arrow-up'} size="xs" />}
+                  </button>
+                ) : (
+                  c.header
+                )}
               </th>
             ))}
           </tr>
@@ -79,7 +89,13 @@ export function DataTable<T>({
             <tr key={rowKey(r)} className={cx(onRowClick && s.clickable)} onClick={() => onRowClick?.(r)}>
               {columns.map((c) => (
                 <td key={c.id} style={{ textAlign: c.align }}>
-                  {c.render(r)}
+                  {c.opensRow && onRowClick ? (
+                    <button type="button" className={s.open}>
+                      {c.render(r)}
+                    </button>
+                  ) : (
+                    c.render(r)
+                  )}
                 </td>
               ))}
             </tr>
@@ -89,7 +105,7 @@ export function DataTable<T>({
       {rows.length === 0 && <div className={s.empty}>Nothing matches the current filters.</div>}
       {rows.length > maxRows && (
         <div className={s.empty}>
-          Showing {maxRows} of {rows.length} rows — narrow the filters.
+          Showing {maxRows} of {rows.length} rows. Narrow the filters to see the others.
         </div>
       )}
     </div>
@@ -97,7 +113,8 @@ export function DataTable<T>({
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
-  wrap: css({ overflowX: 'auto' }),
+  // Long tables scroll inside this box, which is what keeps their header in view.
+  wrap: css({ overflow: 'auto', maxHeight: '75vh' }),
   table: css({
     width: '100%',
     borderCollapse: 'collapse',
@@ -114,11 +131,16 @@ const getStyles = (theme: GrafanaTheme2) => ({
       fontWeight: theme.typography.fontWeightMedium,
       position: 'sticky',
       top: 0,
+      zIndex: 1,
       background: theme.colors.background.primary,
+      // Borders of collapsed tables do not follow a sticky header.
+      borderBottom: 0,
+      boxShadow: `inset 0 -1px 0 ${theme.colors.border.weak}`,
       userSelect: 'none',
     },
   }),
-  sortable: css({ cursor: 'pointer', '&:hover': { color: theme.colors.text.primary } }),
+  sort: css({ ...textButton(theme), '&:hover': { color: theme.colors.text.primary } }),
+  open: css(textButton(theme)),
   clickable: css({ cursor: 'pointer', '&:hover': { background: theme.colors.action.hover } }),
   empty: css({ padding: theme.spacing(2), color: theme.colors.text.secondary }),
 });

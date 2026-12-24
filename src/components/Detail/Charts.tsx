@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { css } from '@emotion/css';
 import {
   createDataFrame,
@@ -14,6 +14,7 @@ import { Alert, LinkButton, LoadingPlaceholder, RadioButtonGroup, useStyles2 } f
 import { ChartData, SeriesTarget } from '../../api/provider';
 import { TimelineEvent } from '../../api/timeline';
 import { useCluster, useElementWidth } from '../../hooks/useCluster';
+import { useRefreshable } from '../../hooks/useRefreshable';
 import { exploreUrl } from '../../utils/explore';
 import { RADIUS } from '../Common/tokens';
 
@@ -23,6 +24,16 @@ export const RANGES = [
   { value: 24 * 3600e3, label: '24h' },
   { value: 7 * 24 * 3600e3, label: '7d' },
 ];
+
+/** Time range of the drawer tabs: shared between them once chosen, and kept in the URL. */
+export function useSpan(fallback: string): [number, (span: number) => void] {
+  const { params, updateParams } = useCluster();
+  const find = (label: string | null) => RANGES.find((r) => r.label === label)?.value;
+  return [
+    find(params.get('range')) ?? find(fallback) ?? RANGES[0].value,
+    (span) => updateParams({ range: RANGES.find((r) => r.value === span)?.label }),
+  ];
+}
 
 export function rangeFor(span: number) {
   const to = Date.now();
@@ -69,47 +80,25 @@ function markerFrame(events: TimelineEvent[]): DataFrame {
 export function Charts({ target }: { target: SeriesTarget }) {
   const s = useStyles2(getStyles);
   const { provider, cluster, settings } = useCluster();
-  const [span, setSpan] = useState(RANGES[0].value);
+  const [span, setSpan] = useSpan('1h');
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const targetKey = target.type === 'pod' ? target.pod.id : target.type === 'node' ? target.node : target.workload.id;
   const key = `${cluster}|${targetKey}|${span}`;
-  const [result, setResult] = useState<{
-    key: string;
-    range: ReturnType<typeof rangeFor>;
-    charts?: ChartData[];
-    markers?: DataFrame;
-    error?: string;
-  }>();
-
-  useEffect(() => {
-    let cancelled = false;
-    const r = rangeFor(span);
-    // Rollouts are drawn on the charts to correlate them with the metrics.
-    const timeline =
-      target.type === 'node'
-        ? Promise.resolve(undefined)
-        : provider
-            .getTimeline(target.type === 'pod' ? target : { type: 'workload', workload: target.workload }, cluster, r)
-            .catch(() => undefined);
-    Promise.all([provider.getCharts(target, cluster, r), timeline])
-      .then(([charts, tl]) => {
-        if (!cancelled) {
-          const rollouts = (tl?.events ?? []).filter((e) => e.category === 'rollout');
-          setResult({ key, range: r, charts, markers: rollouts.length ? markerFrame(rollouts) : undefined });
-        }
-      })
-      .catch((e) => !cancelled && setResult({ key, range: r, error: e?.message ?? String(e) }));
-    return () => {
-      cancelled = true;
-    };
-    // The target object is rebuilt on every refresh: depend on its key only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider, key]);
-
-  const current = result?.key === key ? result : undefined;
-  const charts = current?.charts;
-  const error = current?.error;
-  const range = current?.range ?? rangeFor(span);
+  const result = useRefreshable<{ range: ReturnType<typeof rangeFor>; charts: ChartData[]; markers?: DataFrame }>(
+    key,
+    async () => {
+      const r = rangeFor(span);
+      // Rollouts are drawn on the charts to correlate them with the metrics.
+      const timeline =
+        target.type === 'node' ? undefined : provider.getTimeline(target, cluster, r).catch(() => undefined);
+      const [charts, tl] = await Promise.all([provider.getCharts(target, cluster, r), timeline]);
+      const rollouts = (tl?.events ?? []).filter((e) => e.category === 'rollout');
+      return { range: r, charts, markers: rollouts.length ? markerFrame(rollouts) : undefined };
+    }
+  );
+  const charts = result?.data?.charts;
+  const error = result?.error;
+  const range = result?.data?.range ?? rangeFor(span);
 
   const timeRange = {
     from: dateTime(range.from),
@@ -122,7 +111,11 @@ export function Charts({ target }: { target: SeriesTarget }) {
       <div className={s.bar}>
         <RadioButtonGroup size="sm" value={span} options={RANGES} onChange={setSpan} />
       </div>
-      {error && <Alert title="Failed to load metrics">{error}</Alert>}
+      {error && (
+        <Alert title={charts ? 'Refresh failed, showing the previous metrics' : 'Failed to load metrics'}>
+          {error}
+        </Alert>
+      )}
       {!charts && !error && <LoadingPlaceholder text="Loading metrics…" />}
       {charts?.map((c) => (
         <div key={c.title} className={s.chart}>
@@ -158,7 +151,7 @@ export function Charts({ target }: { target: SeriesTarget }) {
               height={180}
               data={{
                 series: c.frames,
-                annotations: current?.markers ? [current.markers] : undefined,
+                annotations: result?.data?.markers ? [result.data.markers] : undefined,
                 state: LoadingState.Done,
                 timeRange,
               }}

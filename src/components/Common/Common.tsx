@@ -1,11 +1,11 @@
-import React from 'react';
-import { css, cx } from '@emotion/css';
+import React, { useContext } from 'react';
+import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { Health, WorkloadKind } from '../../types';
 import { HEALTH_LABEL } from '../../utils/colors';
 import { barColor, barTrack, healthStyle, panel, RADIUS } from './tokens';
-import { formatPct } from '../../utils/format';
+import { formatPct, ratio } from '../../utils/format';
 
 /**
  * Status icon: a hexagon (the shape of pods on the maps) carrying a symbol,
@@ -100,8 +100,8 @@ export function UsageBar({
 }) {
   const theme = useTheme2();
   const s = useStyles2(getStyles);
-  const r = capacity ? (used ?? 0) / capacity : undefined;
-  const rq = capacity && requested !== undefined ? requested / capacity : undefined;
+  const r = ratio(used, capacity);
+  const rq = ratio(requested, capacity);
   return (
     <Tooltip
       content={
@@ -174,7 +174,7 @@ export function Stat({
   sub,
   tone,
   bar,
-  onClick,
+  marker,
 }: {
   title: string;
   value: React.ReactNode;
@@ -186,12 +186,13 @@ export function Stat({
   tone?: Health;
   /** Usage ratio drawn as a bar under the value */
   bar?: number;
-  onClick?: () => void;
+  /** Second ratio marked on the bar (requests) */
+  marker?: number;
 }) {
   const s = useStyles2(getStyles);
   const theme = useTheme2();
   return (
-    <div className={cx(s.stat, onClick && s.clickable)} onClick={onClick} role={onClick ? 'button' : undefined}>
+    <div className={s.stat}>
       <div className={s.statTitle}>{title}</div>
       <div className={s.statValue}>
         {value}
@@ -201,6 +202,9 @@ export function Stat({
       {bar !== undefined && (
         <div className={s.miniTrack}>
           <div style={{ width: `${Math.min(100, bar * 100)}%`, background: barColor(theme, bar) }} />
+          {marker !== undefined && (
+            <span className={s.miniMarker} style={{ left: `${Math.min(100, marker * 100)}%` }} />
+          )}
         </div>
       )}
       {sub && (
@@ -215,6 +219,9 @@ export function Stat({
   );
 }
 
+/** Heading level of sections: h2 on pages, h3 in the drawer whose title is the h2. */
+export const SectionLevel = React.createContext<'h2' | 'h3'>('h2');
+
 export function Section({
   title,
   actions,
@@ -225,10 +232,11 @@ export function Section({
   children: React.ReactNode;
 }) {
   const s = useStyles2(getStyles);
+  const level = useContext(SectionLevel);
   return (
     <section className={s.section}>
       <div className={s.sectionHeader}>
-        <h4 className={s.sectionTitle}>{title}</h4>
+        {level === 'h2' ? <h2 className={s.sectionTitle}>{title}</h2> : <h3 className={s.sectionTitle}>{title}</h3>}
         {actions}
       </div>
       {children}
@@ -328,10 +336,6 @@ export const getStyles = (theme: GrafanaTheme2) => ({
     // Dividers between cells, also when the strip wraps.
     boxShadow: `-1px 0 0 ${theme.colors.border.weak}, 0 -1px 0 ${theme.colors.border.weak}`,
   }),
-  clickable: css({
-    cursor: 'pointer',
-    '&:hover': { background: theme.colors.action.hover },
-  }),
   statTitle: css({ color: theme.colors.text.secondary }),
   statValue: css({
     fontSize: 26,
@@ -341,13 +345,12 @@ export const getStyles = (theme: GrafanaTheme2) => ({
     display: 'flex',
     flexWrap: 'wrap',
     alignItems: 'baseline',
-    columnGap: 4,
+    columnGap: 6,
   }),
   statTotal: css({ fontSize: theme.typography.body.fontSize, color: theme.colors.text.secondary, fontWeight: 400 }),
   statUnit: css({
     fontSize: theme.typography.bodySmall.fontSize,
     color: theme.colors.text.secondary,
-    marginLeft: 4,
     whiteSpace: 'nowrap',
   }),
   statSub: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize }),
@@ -368,6 +371,8 @@ export const getStyles = (theme: GrafanaTheme2) => ({
   sectionTitle: css({
     margin: 0,
     fontSize: 15,
+    lineHeight: theme.typography.h5.lineHeight,
+    letterSpacing: 0,
     fontWeight: theme.typography.fontWeightMedium,
     display: 'flex',
     alignItems: 'center',

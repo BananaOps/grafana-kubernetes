@@ -1,23 +1,30 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { healthStyle, RADIUS } from '../components/Common/tokens';
+import { healthStyle, RADIUS, textButton } from '../components/Common/tokens';
 import { Icon, InlineField, InlineSwitch, Tooltip, useStyles2, useTheme2 } from '@grafana/ui';
 import { ClusterPage } from '../components/Common/ClusterPage';
 import { HealthDot, KindTag } from '../components/Common/Common';
-import { PodTooltip } from '../components/Map/mapping';
+import { podLabel, PodTooltip } from '../components/Map/mapping';
 import { testIds } from '../components/testIds';
-import { useCluster } from '../hooks/useCluster';
+import { useCluster, useUrlParam } from '../hooks/useCluster';
+import { useRoving } from '../hooks/useRoving';
 import { worstHealth } from '../api/snapshot';
 import { ClusterSnapshot, IngressInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../types';
 import { healthColor } from '../utils/colors';
-import { formatBytes, formatCores } from '../utils/format';
+import { formatBytes, formatCores, plural } from '../utils/format';
 
+/** Lanes too narrow for three columns: they are stacked, and links are written instead of drawn. */
+const STACKED = '@container (max-width: 660px)';
+
+const ON_OFF = ['on', 'off'] as const;
 const SYSTEM_NS = /^(kube-system|kube-public|kube-node-lease)$/;
 
 export default function Topology() {
-  const [showSystem, setShowSystem] = useState(false);
-  const [showJobs, setShowJobs] = useState(false);
+  const [system, setSystem] = useUrlParam('system', ON_OFF, 'off');
+  const [jobs, setJobs] = useUrlParam('jobs', ON_OFF, 'off');
+  const showSystem = system === 'on';
+  const showJobs = jobs === 'on';
   const s = useStyles2(getStyles);
   return (
     <ClusterPage testId={testIds.topology.container}>
@@ -25,14 +32,14 @@ export default function Topology() {
         <>
           <div className={s.controls}>
             <InlineField label="System namespaces" transparent>
-              <InlineSwitch value={showSystem} onChange={() => setShowSystem(!showSystem)} transparent />
+              <InlineSwitch value={showSystem} onChange={() => setSystem(showSystem ? 'off' : 'on')} transparent />
             </InlineField>
             <InlineField label="Jobs & CronJobs" transparent>
-              <InlineSwitch value={showJobs} onChange={() => setShowJobs(!showJobs)} transparent />
+              <InlineSwitch value={showJobs} onChange={() => setJobs(showJobs ? 'off' : 'on')} transparent />
             </InlineField>
             <span className={s.hint}>
-              Ingress → Service → Workload → Pods. Hover a box to highlight its path, click to open details. Dashed
-              links are inferred from names (when kube_endpoint_address is not available).
+              Ingress → Service → Workload → Pods. Hover or focus a box to highlight its path, click to open details.
+              Dashed links are inferred from names (when kube_endpoint_address is not available).
             </span>
           </div>
           <TopologyBody snap={snap} showSystem={showSystem} showJobs={showJobs} />
@@ -173,12 +180,13 @@ function Lane({
       return;
     }
     const base = root.getBoundingClientRect();
-    const rect = (id: string) =>
-      root.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+    const rects = new Map(
+      [...root.querySelectorAll<HTMLElement>('[data-node]')].map((el) => [el.dataset.node, el.getBoundingClientRect()])
+    );
     const out: Array<Edge & { d: string }> = [];
     for (const e of edges) {
-      const a = rect(e.from);
-      const b = rect(e.to);
+      const a = rects.get(e.from);
+      const b = rects.get(e.to);
       if (!a || !b) {
         continue;
       }
@@ -204,12 +212,16 @@ function Lane({
     return () => ro.disconnect();
   }, [measure, open, orderedWorkloads]);
 
+  const selectPod = useCallback((id: string) => select({ type: 'pod', id }), [select]);
   const laneHealth = worstHealth(...workloads.map((w) => w.health));
   const dim = (id: string) => highlighted !== undefined && !highlighted.has(id);
   const nodeProps = (id: string) => ({
     'data-node': id,
     onMouseEnter: () => setHover(id),
     onMouseLeave: () => setHover(undefined),
+    // Keyboard focus highlights the path like the pointer does.
+    onFocus: (e: React.FocusEvent) => e.target.matches(':focus-visible') && setHover(id),
+    onBlur: () => setHover(undefined),
     className: cx(s.node, dim(id) && s.dimmed, highlighted?.has(id) && s.active),
   });
 
@@ -220,13 +232,20 @@ function Lane({
         <HealthDot health={laneHealth} />
         <strong>{ns}</strong>
         <span className={s.dim}>
-          {orderedIngresses.length} ingress · {orderedServices.length} services · {orderedWorkloads.length} workloads ·{' '}
-          {orderedWorkloads.reduce((a, w) => a + w.pods.length, 0)} pods
+          {[
+            plural(orderedIngresses.length, 'ingress', 'ingresses'),
+            plural(orderedServices.length, 'service'),
+            plural(orderedWorkloads.length, 'workload'),
+            plural(
+              orderedWorkloads.reduce((a, w) => a + w.pods.length, 0),
+              'pod'
+            ),
+          ].join(' · ')}
         </span>
       </button>
       {open && (
         <div ref={containerRef} className={s.columns}>
-          <svg className={s.edges}>
+          <svg className={s.edges} aria-hidden>
             {paths.map((p) => {
               const on = highlighted ? highlighted.has(p.from) && highlighted.has(p.to) : false;
               return (
@@ -246,7 +265,7 @@ function Lane({
             {orderedIngresses.map((ing) => (
               <div key={ing.id} {...nodeProps(`ing:${ing.id}`)} onClick={() => select({ type: 'ingress', id: ing.id })}>
                 <div className={s.nodeTitle}>
-                  <KindTag kind="Ingress" /> <span className={s.name}>{ing.name}</span>
+                  <KindTag kind="Ingress" /> <BoxButton name={ing.name} />
                 </div>
                 {[...new Set(ing.rules.map((r) => `${r.host ?? '*'}${r.path && r.path !== '/' ? r.path : ''}`))]
                   .slice(0, 3)
@@ -255,6 +274,7 @@ function Lane({
                       <Icon name="globe" size="xs" /> {h}
                     </div>
                   ))}
+                <Routes to={[...new Set(ing.rules.flatMap((r) => r.service ?? []))]} />
               </div>
             ))}
           </Column>
@@ -262,7 +282,7 @@ function Lane({
             {orderedServices.map((svc) => (
               <div key={svc.id} {...nodeProps(`svc:${svc.id}`)} onClick={() => select({ type: 'service', id: svc.id })}>
                 <div className={s.nodeTitle}>
-                  <KindTag kind="Service" /> <span className={s.name}>{svc.name}</span>
+                  <KindTag kind="Service" /> <BoxButton name={svc.name} />
                 </div>
                 <div className={s.meta}>
                   {svc.type ?? 'Service'} · {svc.clusterIp === 'None' ? 'headless' : svc.clusterIp}
@@ -272,6 +292,7 @@ function Lane({
                     </Tooltip>
                   )}
                 </div>
+                <Routes to={svc.targets.map((t) => t.split('/')[2])} inferred={svc.inferred} />
               </div>
             ))}
           </Column>
@@ -289,31 +310,17 @@ function Lane({
               >
                 <div className={s.nodeTitle}>
                   <HealthDot health={w.health} size={15} />
-                  <span className={s.name}>{w.name}</span>
+                  <BoxButton name={w.name} />
                   <KindTag kind={w.kind} />
                   <span className={s.ready}>
                     {w.ready}/{w.desired}
                   </span>
                 </div>
                 <div className={s.pods}>
-                  {w.pods.map((id) => {
-                    const p = podsById.get(id);
-                    return p ? (
-                      <Tooltip key={id} content={<PodTooltip pod={p} />}>
-                        <span
-                          className={s.pod}
-                          style={{ background: healthColor(theme, p.health) }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            select({ type: 'pod', id });
-                          }}
-                        />
-                      </Tooltip>
-                    ) : null;
-                  })}
+                  <PodCells workload={w} podsById={podsById} onSelect={selectPod} />
                   <span className={s.meta}>
                     {formatCores(w.usage.cpu)} CPU · {formatBytes(w.usage.memory)}
-                    {w.restarts > 0 ? ` · ${w.restarts} restarts` : ''}
+                    {w.restarts > 0 ? ` · ${plural(w.restarts, 'restart')}` : ''}
                   </span>
                 </div>
               </div>
@@ -324,6 +331,84 @@ function Lane({
     </section>
   );
 }
+
+/** Name of a box, as a button: its click bubbles up to the box, which is clickable as a whole. */
+function BoxButton({ name }: { name: string }) {
+  const s = useStyles2(getStyles);
+  return (
+    <button type="button" className={s.name} title={name}>
+      {name}
+    </button>
+  );
+}
+
+/** Links of a box as text, for the stacked layout where lines are not drawn. */
+function Routes({ to, inferred }: { to: string[]; inferred?: boolean }) {
+  const s = useStyles2(getStyles);
+  return to.length ? (
+    <div className={s.routes}>
+      Routes to {to.join(', ')}
+      {inferred ? ' (inferred)' : ''}
+    </div>
+  ) : null;
+}
+
+/** Memoized: highlighting a path must not redraw the pods, each one having a Tooltip. */
+const PodCells = React.memo(function PodCells({
+  workload,
+  podsById,
+  onSelect,
+}: {
+  workload: WorkloadInfo;
+  podsById: Map<string, PodInfo>;
+  onSelect: (id: string) => void;
+}) {
+  const s = useStyles2(getStyles);
+  const pods = workload.pods.flatMap((id) => podsById.get(id) ?? []);
+  const { groupProps, itemProps } = useRoving(pods.map((p) => p.id));
+  if (!pods.length) {
+    return null;
+  }
+  return (
+    <span className={s.podCells} role="group" aria-label={`Pods of ${workload.name}`} {...groupProps}>
+      {pods.map((p) => (
+        <Tooltip key={p.id} content={<PodTooltip pod={p} />}>
+          <PodCell pod={p} roving={itemProps(p.id)} onSelect={onSelect} />
+        </Tooltip>
+      ))}
+    </span>
+  );
+});
+
+interface PodCellProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onSelect'> {
+  pod: PodInfo;
+  roving: { tabIndex: number };
+  onSelect: (id: string) => void;
+}
+
+/** Trigger of a Tooltip, which forces tabIndex to 0: the roving one is applied last. */
+const PodCell = React.forwardRef<HTMLButtonElement, PodCellProps>(function PodCell(
+  { pod, roving, onSelect, ...tooltipProps },
+  ref
+) {
+  const s = useStyles2(getStyles);
+  const theme = useTheme2();
+  return (
+    <button
+      type="button"
+      {...tooltipProps}
+      {...roving}
+      ref={ref}
+      aria-label={podLabel(pod)}
+      className={s.pod}
+      style={{ background: healthColor(theme, pod.health) }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect(pod.id);
+      }}
+    />
+  );
+});
 
 function Column({ title, empty, children }: { title: string; empty: string; children: React.ReactNode[] }) {
   const s = useStyles2(getStyles);
@@ -337,8 +422,14 @@ function Column({ title, empty, children }: { title: string; empty: string; chil
 
 const getStyles = (theme: GrafanaTheme2) => ({
   controls: css({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: theme.spacing(1) }),
-  hint: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize, marginLeft: 'auto' }),
+  hint: css({
+    maxWidth: '75ch',
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+    marginLeft: 'auto',
+  }),
   lane: css({
+    containerType: 'inline-size',
     background: theme.colors.background.primary,
     border: `1px solid ${theme.colors.border.weak}`,
     borderRadius: RADIUS,
@@ -359,9 +450,11 @@ const getStyles = (theme: GrafanaTheme2) => ({
   columns: css({
     position: 'relative',
     display: 'grid',
-    gridTemplateColumns: 'minmax(180px, 1fr) minmax(200px, 1fr) minmax(320px, 1.6fr)',
+    gridTemplateColumns: 'minmax(140px, 1fr) minmax(160px, 1fr) minmax(240px, 1.6fr)',
     columnGap: theme.spacing(8),
     padding: theme.spacing(1, 2, 2),
+    '@container (max-width: 860px)': { columnGap: theme.spacing(5) },
+    [STACKED]: { gridTemplateColumns: 'minmax(0, 1fr)', rowGap: theme.spacing(2) },
   }),
   edges: css({
     position: 'absolute',
@@ -370,6 +463,14 @@ const getStyles = (theme: GrafanaTheme2) => ({
     height: '100%',
     pointerEvents: 'none',
     overflow: 'visible',
+    [STACKED]: { display: 'none' },
+  }),
+  routes: css({
+    display: 'none',
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+    overflowWrap: 'anywhere',
+    [STACKED]: { display: 'block' },
   }),
   column: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1), zIndex: 1, minWidth: 0 }),
   colBody: css({ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: theme.spacing(1) }),
@@ -385,7 +486,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     borderRadius: RADIUS,
     padding: theme.spacing(0.75, 1),
     cursor: 'pointer',
-    transition: 'opacity 120ms, border-color 120ms',
+    '@media (prefers-reduced-motion: no-preference)': { transition: 'opacity 120ms, border-color 120ms' },
     minWidth: 0,
     '&:hover': { borderColor: theme.colors.primary.border },
   }),
@@ -393,6 +494,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   dimmed: css({ opacity: 0.3 }),
   nodeTitle: css({ display: 'flex', alignItems: 'center', gap: theme.spacing(0.75), minWidth: 0 }),
   name: css({
+    ...textButton(theme),
     fontWeight: theme.typography.fontWeightMedium,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
@@ -423,12 +525,16 @@ const getStyles = (theme: GrafanaTheme2) => ({
     marginTop: 4,
     '& > span:last-child': { marginLeft: theme.spacing(1) },
   }),
+  podCells: css({ display: 'flex', flexWrap: 'wrap', gap: 3, '@media (pointer: coarse)': { gap: 6 } }),
   pod: css({
+    all: 'unset',
+    cursor: 'pointer',
     width: 11,
     height: 11,
+    '@media (pointer: coarse)': { width: 24, height: 24 },
     borderRadius: RADIUS,
     display: 'inline-block',
-    '&:hover': { outline: `2px solid ${theme.colors.text.maxContrast}` },
+    '&:hover, &:focus-visible': { outline: `2px solid ${theme.colors.text.maxContrast}` },
   }),
   empty: css({ color: theme.colors.text.disabled, fontSize: theme.typography.bodySmall.fontSize }),
 });

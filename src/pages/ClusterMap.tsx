@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { InlineField, RadioButtonGroup, useStyles2, useTheme2 } from '@grafana/ui';
+import { Combobox, InlineField, RadioButtonGroup, useStyles2, useTheme2 } from '@grafana/ui';
 import { ClusterPage } from '../components/Common/ClusterPage';
 import { HealthDot, KindTag, MiniBar } from '../components/Common/Common';
 import { RADIUS as CORNER } from '../components/Common/tokens';
@@ -11,32 +11,36 @@ import {
   COLOR_BY_OPTIONS,
   ColorBy,
   nodeColor,
+  nodeLabel,
   NodeTooltip,
   nodeRatio,
   podColor,
+  podLabel,
   PodTooltip,
+  podValue,
 } from '../components/Map/mapping';
-import { useCluster } from '../hooks/useCluster';
+import { useCluster, useElementWidth, useUrlParam } from '../hooks/useCluster';
 import { workloadKey, worstHealth } from '../api/snapshot';
 import { ClusterSnapshot, Health, NodeInfo } from '../types';
-import { HEAT_LEGEND, HEALTH_LABEL } from '../utils/colors';
-import { formatBytes, formatCores, ratio, shortNode } from '../utils/format';
+import { HEALTH_LABEL, HEAT_SCALE, outlineOf, RESTART_SCALE, scaleColor } from '../utils/colors';
+import { formatBytes, formatCores, plural, ratio, shortNode, sumDefined } from '../utils/format';
 import { testIds } from '../components/testIds';
 
-type Show = 'pods' | 'nodes';
+const SHOW = ['pods', 'nodes'] as const;
+const SIZES = ['sm', 'md', 'lg'] as const;
+type Show = (typeof SHOW)[number];
 type GroupBy = 'node' | 'namespace' | 'workload' | 'zone' | 'pool' | 'none';
-type Size = 'sm' | 'md' | 'lg';
+type Size = (typeof SIZES)[number];
 
 const RADIUS: Record<Size, number> = { sm: 8, md: 13, lg: 20 };
+// Cells large enough for a finger on touch screens.
+const DEFAULT_SIZE: Size = window.matchMedia?.('(pointer: coarse)').matches ? 'lg' : 'md';
 
 export default function ClusterMap() {
-  const [show, setShow] = useState<Show>('pods');
-  const [groupBy, setGroupBy] = useState<GroupBy>('node');
-  const [colorBy, setColorBy] = useState<ColorBy>('health');
-  const [size, setSize] = useState<Size>('md');
-  const s = useStyles2(getStyles);
+  const { updateParams } = useCluster();
+  const [show] = useUrlParam<Show>('show', SHOW, 'pods');
 
-  const groupOptions =
+  const groupOptions: Array<{ value: GroupBy; label: string }> =
     show === 'pods'
       ? [
           { value: 'node' as const, label: 'Node' },
@@ -51,43 +55,50 @@ export default function ClusterMap() {
           { value: 'none' as const, label: 'None' },
         ];
 
+  const [groupBy, setGroupBy] = useUrlParam<GroupBy>(
+    'group',
+    groupOptions.map((o) => o.value),
+    show === 'pods' ? 'node' : 'zone'
+  );
+  // Restarts are counted per pod.
+  const colorOptions = show === 'pods' ? COLOR_BY_OPTIONS : COLOR_BY_OPTIONS.filter((o) => o.value !== 'restarts');
+  const [colorBy, setColorBy] = useUrlParam<ColorBy>(
+    'color',
+    colorOptions.map((o) => o.value),
+    'health'
+  );
+  const [size, setSize] = useUrlParam<Size>('size', SIZES, DEFAULT_SIZE);
+
   return (
     <ClusterPage testId={testIds.map.container}>
       {(snap) => (
         <>
-          <div className={s.controls}>
-            <InlineField label="Show">
-              <RadioButtonGroup<Show>
-                value={show}
-                options={[
+          <Controls
+            choices={[
+              {
+                label: 'Show',
+                value: show,
+                options: [
                   { value: 'pods', label: 'Pods', icon: 'cube' },
                   { value: 'nodes', label: 'Nodes', icon: 'database' },
-                ]}
-                onChange={(v) => {
-                  setShow(v);
-                  setGroupBy(v === 'pods' ? 'node' : 'zone');
-                }}
-              />
-            </InlineField>
-            <InlineField label="Group by">
-              <RadioButtonGroup value={groupBy} options={groupOptions} onChange={setGroupBy} />
-            </InlineField>
-            <InlineField label="Color by">
-              <RadioButtonGroup value={colorBy} options={COLOR_BY_OPTIONS} onChange={setColorBy} />
-            </InlineField>
-            <InlineField label="Size">
-              <RadioButtonGroup
-                value={size}
-                options={[
+                ],
+                onChange: (v) => updateParams({ show: v === 'pods' ? undefined : v, group: undefined }),
+              },
+              { label: 'Group by', value: groupBy, options: groupOptions, onChange: (v) => setGroupBy(v as GroupBy) },
+              { label: 'Color by', value: colorBy, options: colorOptions, onChange: (v) => setColorBy(v as ColorBy) },
+              {
+                label: 'Size',
+                value: size,
+                options: [
                   { value: 'sm', label: 'S' },
                   { value: 'md', label: 'M' },
                   { value: 'lg', label: 'L' },
-                ]}
-                onChange={setSize}
-              />
-            </InlineField>
-          </div>
-          <Legend colorBy={colorBy} />
+                ],
+                onChange: (v) => setSize(v as Size),
+              },
+            ]}
+          />
+          <Legend colorBy={colorBy} show={show} />
           {show === 'pods' ? (
             <PodMap snap={snap} groupBy={groupBy} colorBy={colorBy} radius={RADIUS[size]} />
           ) : (
@@ -96,6 +107,44 @@ export default function ClusterMap() {
         </>
       )}
     </ClusterPage>
+  );
+}
+
+interface Choice {
+  label: string;
+  value: string;
+  options: Array<{ value: string; label: string; icon?: string; description?: string }>;
+  onChange: (v: string) => void;
+}
+
+/** Width under which the longest group of buttons no longer fits. */
+const NARROW = 520;
+
+/** Map options: button groups, or dropdowns when there is no room for them. */
+function Controls({ choices }: { choices: Choice[] }) {
+  const s = useStyles2(getStyles);
+  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const narrow = width > 0 && width < NARROW;
+  return (
+    <div ref={ref} className={narrow ? s.controlsNarrow : s.controls}>
+      {choices.map((c) =>
+        narrow ? (
+          <label key={c.label} className={s.choice}>
+            <span>{c.label}</span>
+            <Combobox
+              aria-label={c.label}
+              value={c.value}
+              options={c.options.map(({ value, label }) => ({ value, label }))}
+              onChange={(o) => c.onChange(o.value)}
+            />
+          </label>
+        ) : (
+          <InlineField key={c.label} label={c.label}>
+            <RadioButtonGroup value={c.value} options={c.options} onChange={c.onChange} />
+          </InlineField>
+        )
+      )}
+    </div>
   );
 }
 
@@ -154,7 +203,9 @@ function PodMap({
           .sort((a, b) => order[a.health] - order[b.health] || a.name.localeCompare(b.name))
           .map((p) => ({
             id: p.id,
+            name: podLabel(p, colorBy),
             ...cellStyle(theme, podColor(theme, p, colorBy), p.health, colorBy),
+            label: podValue(p, colorBy),
             tooltip: <PodTooltip pod={p} />,
             selected: selection?.type === 'pod' && selection.id === p.id,
             onClick: () => select({ type: 'pod', id: p.id }),
@@ -165,22 +216,24 @@ function PodMap({
           if (!key) {
             return {
               key: '__unscheduled',
+              name: 'Unscheduled pods',
               sortKey: '2',
               title: 'Unscheduled',
-              aside: podCount(pods.length),
+              aside: plural(pods.length, 'pod'),
               subtitle: 'Waiting for an available node',
               items,
             };
           }
           return {
             key,
+            name: `Pods on ${shortNode(key)}`,
             sortKey: `1${key}`,
             title: (
               <>
                 {n && n.health !== 'ok' && <HealthDot health={n.health} />} {shortNode(key)}
               </>
             ),
-            aside: podCount(pods.length),
+            aside: plural(pods.length, 'pod'),
             subtitle: n ? [n.instanceType, n.zone, n.pool].filter(Boolean).join(' · ') || n.internalIp : undefined,
             header: n ? <NodeBars node={n} /> : undefined,
             emptyText: 'No pods on this node',
@@ -192,13 +245,14 @@ function PodMap({
           const [kind, ns, name] = key.split('/');
           return {
             key,
+            name: `Pods of ${kind} ${name}`,
             sortKey: `${order[health]}${ns}/${name}`,
             title: (
               <>
                 <HealthDot health={health} /> <KindTag kind={kind as any} /> {name}
               </>
             ),
-            aside: podCount(pods.length),
+            aside: plural(pods.length, 'pod'),
             subtitle: ns,
             items,
             onTitleClick: () => select({ type: 'workload', id: key }),
@@ -206,15 +260,16 @@ function PodMap({
         }
         return {
           key,
+          name: groupBy === 'none' ? 'All pods' : `Pods in ${key || 'no zone'}`,
           sortKey: key,
           title: (
             <>
               <HealthDot health={health} /> {key || (groupBy === 'zone' ? 'No zone' : 'All pods')}
             </>
           ),
-          aside: podCount(pods.length),
-          subtitle: `${formatCores(pods.reduce((a, p) => a + (p.usage.cpu ?? 0), 0))} CPU · ${formatBytes(
-            pods.reduce((a, p) => a + (p.usage.memory ?? 0), 0)
+          aside: plural(pods.length, 'pod'),
+          subtitle: `${formatCores(sumDefined(pods.map((p) => p.usage.cpu)))} CPU · ${formatBytes(
+            sumDefined(pods.map((p) => p.usage.memory))
           )}`,
           items,
         };
@@ -248,17 +303,19 @@ function NodeMap({
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, nodes]) => ({
         key,
+        name: groupBy === 'none' ? 'All nodes' : `Nodes in ${key}`,
         title: (
           <>
             <HealthDot health={worstHealth(...nodes.map((n) => n.health))} /> {key}
           </>
         ),
-        aside: `${nodes.length} node${nodes.length > 1 ? 's' : ''}`,
-        subtitle: `${formatCores(nodes.reduce((a, n) => a + (n.allocatable.cpu ?? 0), 0))} CPU · ${formatBytes(
-          nodes.reduce((a, n) => a + (n.allocatable.memory ?? 0), 0)
+        aside: plural(nodes.length, 'node'),
+        subtitle: `${formatCores(sumDefined(nodes.map((n) => n.allocatable.cpu)))} CPU · ${formatBytes(
+          sumDefined(nodes.map((n) => n.allocatable.memory))
         )}`,
         items: nodes.map((n) => ({
           id: n.name,
+          name: nodeLabel(n, colorBy),
           ...cellStyle(theme, nodeColor(theme, n, colorBy), n.health, colorBy),
           label: String(n.podCount),
           tooltip: <NodeTooltip node={n} />,
@@ -267,10 +324,6 @@ function NodeMap({
       }));
   }, [snap, groupBy, colorBy, theme, select]);
   return <HexMap groups={groups} radius={radius} />;
-}
-
-function podCount(n: number) {
-  return `${n} pod${n > 1 ? 's' : ''}`;
 }
 
 function NodeBars({ node }: { node: NodeInfo }) {
@@ -292,21 +345,22 @@ function NodeBars({ node }: { node: NodeInfo }) {
   );
 }
 
-function Legend({ colorBy }: { colorBy: ColorBy }) {
+function Legend({ colorBy, show }: { colorBy: ColorBy; show: Show }) {
+  const base = show === 'pods' ? 'limit (or request)' : 'allocatable';
   const theme = useTheme2();
   const s = useStyles2(getStyles);
-  const entries: Array<[string, string]> =
-    colorBy === 'restarts'
-      ? [
-          ['0', theme.visualization.getColorByName('green')],
-          ['some', theme.visualization.getColorByName('yellow')],
-          ['many', theme.visualization.getColorByName('red')],
-        ]
-      : HEAT_LEGEND.map(([l, c]) => [l, theme.visualization.getColorByName(c)]);
+  const entries: Array<[string, string]> = (colorBy === 'restarts' ? RESTART_SCALE : HEAT_SCALE).map((x) => [
+    x.label,
+    scaleColor(theme, [x], x.min),
+  ]);
+  if (colorBy !== 'restarts') {
+    entries.push(['Unknown', scaleColor(theme, HEAT_SCALE)]);
+  }
   return (
     <div className={s.legend}>
-      {colorBy === 'cpu' && <span>CPU usage / limit (or request)</span>}
-      {colorBy === 'memory' && <span>Memory usage / limit (or request)</span>}
+      {colorBy === 'cpu' && <span>CPU usage / {base}</span>}
+      {colorBy === 'memory' && <span>Memory usage / {base}</span>}
+      {colorBy === 'restarts' && <span>Container restarts</span>}
       {colorBy === 'health'
         ? (['ok', 'warning', 'critical', 'unknown'] as Health[]).map((h) => (
             <span key={h} className={s.legendItem}>
@@ -315,16 +369,36 @@ function Legend({ colorBy }: { colorBy: ColorBy }) {
           ))
         : entries.map(([label, color]) => (
             <span key={label} className={s.legendItem}>
-              <span className={s.swatch} style={{ background: color }} /> {label}
+              <span
+                className={s.swatch}
+                style={{ background: color, border: `1px solid ${outlineOf(theme, color)}` }}
+              />{' '}
+              {label}
             </span>
           ))}
-      <span className={s.hint}>Click a cell for details · the bar marker shows requests</span>
+      <span className={s.hint}>
+        Click a cell for details, arrow keys move between cells
+        {show === 'pods' ? ' · the bar marker shows requests' : ' · the number is the count of pods'}
+      </span>
     </div>
   );
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
   controls: css({ display: 'flex', flexWrap: 'wrap', gap: theme.spacing(0, 2) }),
+  controlsNarrow: css({
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+    gap: theme.spacing(1),
+  }),
+  choice: css({
+    display: 'flex',
+    flexDirection: 'column',
+    gap: theme.spacing(0.5),
+    minWidth: 0,
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+  }),
   legend: css({
     display: 'flex',
     flexWrap: 'wrap',

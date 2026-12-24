@@ -1,14 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { css, cx } from '@emotion/css';
-import { dateTimeFormat, GrafanaTheme2 } from '@grafana/data';
+import { colorManipulator, dateTimeFormat, GrafanaTheme2 } from '@grafana/data';
 import { Alert, InlineSwitch, LoadingPlaceholder, RadioButtonGroup, useStyles2, useTheme2 } from '@grafana/ui';
 import { TimelineResult, TimelineSubject } from '../../api/provider';
 import { TimelineEvent, TimelineSeverity } from '../../api/timeline';
 import { useCluster, useElementWidth } from '../../hooks/useCluster';
-import { formatAgo, formatDuration } from '../../utils/format';
+import { useRefreshable } from '../../hooks/useRefreshable';
+import { formatAgo, formatDuration, plural } from '../../utils/format';
 import { HealthDot } from '../Common/Common';
 import { barColor, healthStyle, hexPoints, panel, RADIUS } from '../Common/tokens';
-import { RANGES, rangeFor } from './Charts';
+import { RANGES, rangeFor, useSpan } from './Charts';
 
 const CATEGORY_LABEL: Record<TimelineEvent['category'], string> = {
   rollout: 'Rollout',
@@ -28,33 +29,15 @@ const CATEGORY_LABEL: Record<TimelineEvent['category'], string> = {
 export function TimelineView({ subject }: { subject: TimelineSubject }) {
   const s = useStyles2(getStyles);
   const { provider, cluster, select } = useCluster();
-  const [span, setSpan] = useState(6 * 3600e3);
+  const [span, setSpan] = useSpan('6h');
   const [problemsOnly, setProblemsOnly] = useState(false);
   const subjectKey = subject.type === 'pod' ? subject.pod.id : subject.workload.id;
   const key = `${cluster}|${subjectKey}|${span}`;
-  const [result, setResult] = useState<{
-    key: string;
-    range: ReturnType<typeof rangeFor>;
-    data?: TimelineResult;
-    error?: string;
-  }>();
-
-  useEffect(() => {
-    let cancelled = false;
-    const r = rangeFor(span);
-    provider
-      .getTimeline(subject, cluster, r)
-      .then((data) => !cancelled && setResult({ key, range: r, data }))
-      .catch((e) => !cancelled && setResult({ key, range: r, error: e?.message ?? String(e) }));
-    return () => {
-      cancelled = true;
-    };
-    // The subject object is rebuilt on every refresh: depend on its key only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider, key]);
-
-  const current = result?.key === key ? result : undefined;
-  const data = current?.data;
+  const result = useRefreshable<{ range: ReturnType<typeof rangeFor>; timeline: TimelineResult }>(key, async () => {
+    const range = rangeFor(span);
+    return { range, timeline: await provider.getTimeline(subject, cluster, range) };
+  });
+  const data = result?.data?.timeline;
   const events = useMemo(
     () =>
       (data?.events ?? []).filter(
@@ -75,8 +58,15 @@ export function TimelineView({ subject }: { subject: TimelineSubject }) {
         />
         <RadioButtonGroup size="sm" value={span} options={RANGES} onChange={setSpan} />
       </div>
-      {current?.error && <Alert title="Failed to load the timeline">{current.error}</Alert>}
-      {!current && <LoadingPlaceholder text="Loading timeline…" />}
+      {result?.error && (
+        <Alert
+          severity={data ? 'warning' : 'error'}
+          title={data ? 'Refresh failed, showing the previous timeline' : 'Failed to load the timeline'}
+        >
+          {result.error}
+        </Alert>
+      )}
+      {!result && <LoadingPlaceholder text="Loading timeline…" />}
       {data && (
         <>
           <Summary data={data} subject={subject} />
@@ -85,7 +75,7 @@ export function TimelineView({ subject }: { subject: TimelineSubject }) {
               {data.warnings.join(' · ')}
             </Alert>
           )}
-          <Track events={events} from={current!.range.from} to={current!.range.to} />
+          <Track events={events} from={result!.data!.range.from} to={result!.data!.range.to} />
           {events.length === 0 ? (
             <div className={s.empty}>Nothing happened in this time range.</div>
           ) : (
@@ -120,14 +110,11 @@ function Summary({ data, subject }: { data: TimelineResult; subject: TimelineSub
   const health = subject.type === 'pod' ? subject.pod.health : subject.workload.health;
   const status =
     restarts === 0 && problems === 0
-      ? { health: health === 'critical' ? health : ('ok' as const), text: 'No restart nor problem since then' }
+      ? { health: health === 'critical' ? health : ('ok' as const), text: 'No restarts or problems since then' }
       : {
           health: health === 'ok' ? ('warning' as const) : health,
           text:
-            [
-              restarts && `${restarts} restart${restarts > 1 ? 's' : ''}`,
-              problems && `${problems} problem${problems > 1 ? 's' : ''}`,
-            ]
+            [restarts && plural(restarts, 'restart'), problems && plural(problems, 'problem')]
               .filter(Boolean)
               .join(' · ') + ' since then',
         };
@@ -349,7 +336,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
     '&:last-child': { borderBottom: 0 },
     '&:hover': { background: theme.colors.action.hover },
   }),
-  rollout: css({ boxShadow: `inset 3px 0 0 ${barColor(theme)}` }),
+  rollout: css({
+    background: colorManipulator.alpha(barColor(theme), 0.1),
+    '&:hover': { background: colorManipulator.alpha(barColor(theme), 0.16) },
+  }),
   time: css({
     fontFamily: theme.typography.fontFamilyMonospace,
     fontSize: theme.typography.bodySmall.fontSize,

@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { css, cx } from '@emotion/css';
-import { GrafanaTheme2 } from '@grafana/data';
+import { colorManipulator, GrafanaTheme2 } from '@grafana/data';
 import { RADIUS } from '../Common/tokens';
 import { Alert, Combobox, Input, LinkButton, LoadingPlaceholder, RadioButtonGroup, useStyles2 } from '@grafana/ui';
 import { useCluster } from '../../hooks/useCluster';
+import { useRefreshable } from '../../hooks/useRefreshable';
 import { LogLine, PodInfo } from '../../types';
 import { exploreUrl } from '../../utils/explore';
-import { RANGES, rangeFor } from './Charts';
+import { RANGES, rangeFor, useSpan } from './Charts';
 
 function levelOf(line: string): 'error' | 'warn' | 'debug' | undefined {
   const l = line.slice(0, 300).toLowerCase();
@@ -36,25 +37,16 @@ export function LogsView({ pod }: { pod: PodInfo }) {
   const { provider, cluster, settings } = useCluster();
   const [container, setContainer] = useState<string>('');
   const [filter, setFilter] = useState('');
-  const [span, setSpan] = useState(RANGES[0].value);
+  const [span, setSpan] = useSpan('1h');
   const debounced = useDebounced(filter, 400);
   const key = `${cluster}|${pod.id}|${container}|${span}|${debounced}`;
-  const [result, setResult] = useState<{ key: string; lines?: LogLine[]; error?: string }>();
-
-  useEffect(() => {
-    let cancelled = false;
-    provider
-      .getLogs(pod, container || undefined, cluster, rangeFor(span), debounced)
-      .then((lines) => !cancelled && setResult({ key, lines }))
-      .catch((e) => !cancelled && setResult({ key, error: e?.message ?? String(e) }));
-    return () => {
-      cancelled = true;
-    };
-    // Depend on the request key only: the pod object is rebuilt on every snapshot refresh.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider, key]);
-  const lines = result?.key === key ? result.lines : undefined;
-  const error = result?.key === key ? result.error : undefined;
+  const result = useRefreshable(key, () =>
+    provider.hasLogs
+      ? provider.getLogs(pod, container || undefined, cluster, rangeFor(span), debounced)
+      : Promise.resolve([])
+  );
+  const lines = result?.data;
+  const error = result?.error;
 
   if (!provider.hasLogs) {
     return (
@@ -103,22 +95,30 @@ export function LogsView({ pod }: { pod: PodInfo }) {
         )}
       </div>
       <code className={s.query}>{query}</code>
-      {error && <Alert title="Failed to load logs">{error}</Alert>}
+      {error && (
+        <Alert title={lines ? 'Refresh failed, showing the previous logs' : 'Failed to load logs'}>{error}</Alert>
+      )}
       {!lines && !error && <LoadingPlaceholder text="Loading logs…" />}
       {lines && lines.length === 0 && <div className={s.empty}>No log lines in this time range.</div>}
-      {lines && lines.length > 0 && <LogList lines={lines} />}
+      {lines && lines.length > 0 && <LogList lines={lines} label="Pod logs" />}
     </div>
   );
 }
 
-export function LogList({ lines }: { lines: LogLine[] }) {
+export function LogList({ lines, label }: { lines: LogLine[]; label: string }) {
   const s = useStyles2(getStyles);
+  // Stable keys: the browser keeps the reading position when a refresh adds lines on top.
+  const seen = new Map<string, number>();
   return (
-    <div className={s.logs} role="log">
-      {lines.map((l, i) => {
+    // Focusable to scroll with the keyboard. Not announced: a refresh can bring hundreds of lines.
+    <div className={s.logs} role="log" aria-live="off" aria-label={label} tabIndex={0}>
+      {lines.map((l) => {
         const level = levelOf(l.line);
+        const id = `${l.t}|${l.line}`;
+        const n = seen.get(id) ?? 0;
+        seen.set(id, n + 1);
         return (
-          <div key={i} className={cx(s.line, level && s[level])}>
+          <div key={`${id}|${n}`} className={cx(s.line, level && s[level])}>
             <span className={s.ts}>{new Date(l.t).toLocaleTimeString()}</span>
             <span className={s.text}>{l.line}</span>
           </div>
@@ -131,18 +131,11 @@ export function LogList({ lines }: { lines: LogLine[] }) {
 export function EventsView({ namespace, name }: { namespace: string; name: string }) {
   const s = useStyles2(getStyles);
   const { provider, cluster } = useCluster();
-  const [lines, setLines] = useState<LogLine[]>();
-  const [error, setError] = useState<string>();
-  useEffect(() => {
-    let cancelled = false;
-    provider
-      .getEvents(namespace, name, cluster, rangeFor(24 * 3600e3))
-      .then((l) => !cancelled && setLines(l))
-      .catch((e) => !cancelled && setError(e?.message ?? String(e)));
-    return () => {
-      cancelled = true;
-    };
-  }, [provider, namespace, name, cluster]);
+  const result = useRefreshable(`${cluster}|${namespace}/${name}`, () =>
+    provider.hasEvents ? provider.getEvents(namespace, name, cluster, rangeFor(24 * 3600e3)) : Promise.resolve([])
+  );
+  const lines = result?.data;
+  const error = result?.error;
 
   if (!provider.hasEvents) {
     return (
@@ -154,10 +147,12 @@ export function EventsView({ namespace, name }: { namespace: string; name: strin
   }
   return (
     <div className={s.wrap}>
-      {error && <Alert title="Failed to load events">{error}</Alert>}
+      {error && (
+        <Alert title={lines ? 'Refresh failed, showing the previous events' : 'Failed to load events'}>{error}</Alert>
+      )}
       {!lines && !error && <LoadingPlaceholder text="Loading events…" />}
       {lines && lines.length === 0 && <div className={s.empty}>No events in the last 24h.</div>}
-      {lines && lines.length > 0 && <LogList lines={lines} />}
+      {lines && lines.length > 0 && <LogList lines={lines} label="Kubernetes events" />}
     </div>
   );
 }
@@ -184,11 +179,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: 'flex',
     gap: theme.spacing(1),
     padding: '1px 8px',
-    borderLeft: '3px solid transparent',
     '&:hover': { background: theme.colors.action.hover },
   }),
-  error: css({ borderLeftColor: theme.colors.error.main }),
-  warn: css({ borderLeftColor: theme.colors.warning.main }),
+  error: css({ background: colorManipulator.alpha(theme.colors.error.main, 0.12) }),
+  warn: css({ background: colorManipulator.alpha(theme.colors.warning.main, 0.08) }),
   debug: css({ color: theme.colors.text.secondary }),
   ts: css({ color: theme.colors.text.secondary, flexShrink: 0 }),
   text: css({ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }),

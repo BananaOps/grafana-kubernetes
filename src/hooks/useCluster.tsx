@@ -1,4 +1,13 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createProvider, DataProvider } from '../api/provider';
 import { filterSnapshot } from '../api/snapshot';
@@ -29,9 +38,17 @@ interface ClusterState {
   loading: boolean;
   error?: string;
   refresh: () => void;
+  /** Changes on every refresh, for data loaded outside of the snapshot */
+  refreshTick: number;
+  /** Raw URL state, see useUrlParam */
+  params: URLSearchParams;
+  /** Sets or removes (undefined) URL parameters in one navigation */
+  updateParams: (patch: UrlPatch, options?: { push?: boolean }) => void;
   selection?: Selection;
   select: (s?: Selection) => void;
 }
+
+type UrlPatch = Record<string, string | undefined>;
 
 const Ctx = createContext<ClusterState | undefined>(undefined);
 
@@ -50,22 +67,40 @@ export function ClusterProvider({ settings, children }: { settings: ResolvedSett
   const [tick, setTick] = useState(0);
   const reqId = useRef(0);
 
+  // setParams changes on every navigation: going through a ref keeps `update` stable,
+  // and late calls (timers, promises) apply to the current URL rather than an old one.
+  const latestSetParams = useRef(setParams);
+  useLayoutEffect(() => {
+    latestSetParams.current = setParams;
+  }, [setParams]);
+
   const update = useCallback(
-    (key: string, value?: string) =>
-      setParams(
+    (patch: UrlPatch, { push = false } = {}) =>
+      latestSetParams.current(
         (prev) => {
           const next = new URLSearchParams(prev);
-          if (value) {
-            next.set(key, value);
-          } else {
-            next.delete(key);
+          for (const [key, value] of Object.entries(patch)) {
+            if (value) {
+              next.set(key, value);
+            } else {
+              next.delete(key);
+            }
           }
           return next;
         },
-        { replace: true }
+        { replace: !push }
       ),
-    [setParams]
+    []
   );
+
+  const select = useCallback(
+    // Opening an object adds a history entry, so that Back closes the drawer or
+    // returns to the previous object. `tab` and `range` belong to the drawer.
+    (s?: Selection) =>
+      update({ sel: s ? `${s.type}:${s.id}` : undefined, tab: undefined, range: undefined }, { push: Boolean(s) }),
+    [update]
+  );
+  const setSearch = useCallback((q: string) => update({ q }), [update]);
 
   const cluster = params.get('cluster') ?? undefined;
   const namespaces = useMemo(() => (params.get('ns') ?? '').split(',').filter(Boolean), [params]);
@@ -84,7 +119,7 @@ export function ClusterProvider({ settings, children }: { settings: ResolvedSett
       .then((list) => {
         setClusters(list);
         if (!cluster && list.length) {
-          update('cluster', list[0]);
+          update({ cluster: list[0] });
         }
       })
       .catch((e) => setError(e?.message ?? String(e)))
@@ -133,20 +168,23 @@ export function ClusterProvider({ settings, children }: { settings: ResolvedSett
     provider,
     clusters,
     cluster,
-    setCluster: (c) => update('cluster', c),
+    setCluster: (c) => update({ cluster: c }),
     namespaces,
-    setNamespaces: (ns) => update('ns', ns.join(',')),
+    setNamespaces: (ns) => update({ ns: ns.join(',') }),
     search,
-    setSearch: (q) => update('q', q),
+    setSearch,
     refreshInterval,
-    setRefreshInterval: (i) => update('refresh', i),
+    setRefreshInterval: (i) => update({ refresh: i }),
     snapshot,
     filtered,
     loading,
     error,
     refresh: () => setTick((x) => x + 1),
     selection,
-    select: (s) => update('sel', s ? `${s.type}:${s.id}` : undefined),
+    refreshTick: tick,
+    params,
+    updateParams: update,
+    select,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -158,6 +196,17 @@ export function useCluster(): ClusterState {
     throw new Error('useCluster must be used inside <ClusterProvider>');
   }
   return v;
+}
+
+/**
+ * View option kept in the URL, so that a shared link opens the same view.
+ * Unknown values fall back to the default, which is left out of the URL.
+ */
+export function useUrlParam<T extends string>(key: string, values: readonly T[], fallback: T): [T, (v: T) => void] {
+  const { params, updateParams } = useCluster();
+  const raw = params.get(key) as T | null;
+  const value = raw !== null && values.includes(raw) ? raw : fallback;
+  return [value, (v) => updateParams({ [key]: v === fallback ? undefined : v })];
 }
 
 /** Width of an element, kept in sync with ResizeObserver. */

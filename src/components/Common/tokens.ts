@@ -31,8 +31,8 @@ export function healthStyle(theme: GrafanaTheme2, h: Health): HealthStyle {
       };
     case 'warning':
       return {
-        fill: dark ? '#fbb315' : '#d68c00',
-        stroke: dark ? '#fbb315' : '#d68c00',
+        fill: dark ? '#fbb315' : '#c78200',
+        stroke: dark ? '#fbb315' : '#c78200',
         glyph: '!',
         glyphColor: dark ? ink : '#111217',
         text: theme.colors.warning.text,
@@ -78,6 +78,25 @@ export function panel(theme: GrafanaTheme2) {
     border: `1px solid ${theme.colors.border.weak}`,
     borderRadius: RADIUS,
   };
+}
+
+/**
+ * Button that looks like the text around it: the keyboard entry point of rows
+ * and boxes that are clickable as a whole. Its click bubbles up to them.
+ */
+export function textButton(theme: GrafanaTheme2) {
+  return {
+    all: 'unset',
+    cursor: 'pointer',
+    '&:hover': { color: theme.colors.text.link },
+    '&:focus-visible': {
+      outline: `2px solid ${theme.colors.primary.main}`,
+      outlineOffset: 2,
+      borderRadius: RADIUS,
+      // Grafana adds its own focus ring on every button.
+      boxShadow: 'none',
+    },
+  } as const;
 }
 
 /** Points of a pointy-top hexagon centred on (cx, cy). */
