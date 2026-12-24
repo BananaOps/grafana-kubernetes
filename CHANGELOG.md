@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-24)
 
 - Optimization page and Sizing tab of workloads and pods: requests and limits against 1 or 7 days of usage, containers
   killed for memory, throttled or oversized, advised values and YAML to copy
