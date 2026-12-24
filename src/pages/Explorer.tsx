@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { RADIUS } from '../components/Common/tokens';
@@ -8,11 +8,12 @@ import { HealthPill, KindTag } from '../components/Common/Common';
 import { DataTable } from '../components/Common/DataTable';
 import { podRatio } from '../components/Map/mapping';
 import { testIds } from '../components/testIds';
-import { useCluster } from '../hooks/useCluster';
+import { useCluster, useUrlParam } from '../hooks/useCluster';
 import { ClusterSnapshot, Health, IngressInfo, NodeInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../types';
 import { formatBytes, formatCores, formatPct, ratio, shortNode } from '../utils/format';
 
-type TabId = 'workloads' | 'pods' | 'nodes' | 'services' | 'ingresses';
+const TABS = ['workloads', 'pods', 'nodes', 'services', 'ingresses'] as const;
+type TabId = (typeof TABS)[number];
 
 const HEALTH_RANK: Record<Health, number> = { critical: 0, warning: 1, unknown: 2, ok: 3 };
 
@@ -22,7 +23,7 @@ export default function Explorer() {
 
 function ExplorerBody({ snap }: { snap: ClusterSnapshot }) {
   const s = useStyles2(getStyles);
-  const [tab, setTab] = useState<TabId>('workloads');
+  const [tab, setTab] = useUrlParam<TabId>('list', TABS, 'workloads');
   const { select } = useCluster();
   const tabs: Array<[TabId, string, number]> = [
     ['workloads', 'Workloads', snap.workloads.length],
@@ -54,7 +55,13 @@ function ExplorerBody({ snap }: { snap: ClusterSnapshot }) {
                 sortValue: (w) => HEALTH_RANK[w.health],
               },
               { id: 'kind', header: 'Kind', render: (w) => <KindTag kind={w.kind} />, sortValue: (w) => w.kind },
-              { id: 'name', header: 'Name', render: (w) => <strong>{w.name}</strong>, sortValue: (w) => w.name },
+              {
+                id: 'name',
+                header: 'Name',
+                opensRow: true,
+                render: (w) => <strong>{w.name}</strong>,
+                sortValue: (w) => w.name,
+              },
               { id: 'ns', header: 'Namespace', render: (w) => w.namespace, sortValue: (w) => w.namespace },
               {
                 id: 'ready',
@@ -114,7 +121,13 @@ function ExplorerBody({ snap }: { snap: ClusterSnapshot }) {
                 render: (p) => <HealthPill health={p.health} text={p.waitingReason ?? p.phase} />,
                 sortValue: (p) => HEALTH_RANK[p.health],
               },
-              { id: 'name', header: 'Name', render: (p) => <strong>{p.name}</strong>, sortValue: (p) => p.name },
+              {
+                id: 'name',
+                header: 'Name',
+                opensRow: true,
+                render: (p) => <strong>{p.name}</strong>,
+                sortValue: (p) => p.name,
+              },
               { id: 'ns', header: 'Namespace', render: (p) => p.namespace, sortValue: (p) => p.namespace },
               {
                 id: 'owner',
@@ -193,7 +206,13 @@ function ExplorerBody({ snap }: { snap: ClusterSnapshot }) {
                 ),
                 sortValue: (n) => HEALTH_RANK[n.health],
               },
-              { id: 'name', header: 'Name', render: (n) => <strong>{n.name}</strong>, sortValue: (n) => n.name },
+              {
+                id: 'name',
+                header: 'Name',
+                opensRow: true,
+                render: (n) => <strong>{n.name}</strong>,
+                sortValue: (n) => n.name,
+              },
               {
                 id: 'type',
                 header: 'Instance',
@@ -253,7 +272,13 @@ function ExplorerBody({ snap }: { snap: ClusterSnapshot }) {
             onRowClick={(x) => select({ type: 'service', id: x.id })}
             defaultSort={{ id: 'ns' }}
             columns={[
-              { id: 'name', header: 'Name', render: (x) => <strong>{x.name}</strong>, sortValue: (x) => x.name },
+              {
+                id: 'name',
+                header: 'Name',
+                opensRow: true,
+                render: (x) => <strong>{x.name}</strong>,
+                sortValue: (x) => x.name,
+              },
               {
                 id: 'ns',
                 header: 'Namespace',
@@ -281,7 +306,13 @@ function ExplorerBody({ snap }: { snap: ClusterSnapshot }) {
             onRowClick={(x) => select({ type: 'ingress', id: x.id })}
             defaultSort={{ id: 'ns' }}
             columns={[
-              { id: 'name', header: 'Name', render: (x) => <strong>{x.name}</strong>, sortValue: (x) => x.name },
+              {
+                id: 'name',
+                header: 'Name',
+                opensRow: true,
+                render: (x) => <strong>{x.name}</strong>,
+                sortValue: (x) => x.name,
+              },
               {
                 id: 'ns',
                 header: 'Namespace',

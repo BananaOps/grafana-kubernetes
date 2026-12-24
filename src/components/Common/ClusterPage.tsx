@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { PluginPage } from '@grafana/runtime';
@@ -18,7 +18,7 @@ import {
 import { PLUGIN_ID } from '../../constants';
 import { REFRESH_INTERVALS, useCluster } from '../../hooks/useCluster';
 import { ClusterSnapshot } from '../../types';
-import { formatAgo } from '../../utils/format';
+import { formatAgo, plural } from '../../utils/format';
 import { DetailDrawer } from '../Detail/DetailDrawer';
 import { RADIUS } from './tokens';
 
@@ -70,7 +70,7 @@ export function ClusterPage({
               </Alert>
             )}
             {snapshot && snapshot.warnings.length > 0 && (
-              <Alert severity="warning" title={`${snapshot.warnings.length} data warning(s)`} className={s.alert}>
+              <Alert severity="warning" title={plural(snapshot.warnings.length, 'data warning')} className={s.alert}>
                 <ul className={s.warnings}>
                   {snapshot.warnings.map((w) => (
                     <li key={w}>{w}</li>
@@ -90,6 +90,7 @@ export function ClusterPage({
 function Toolbar() {
   const s = useStyles2(getStyles);
   const st = useCluster();
+  const nsLabel = useId();
   const nsOptions = (st.snapshot?.namespaces ?? []).map((n) => ({ value: n, label: n }));
 
   return (
@@ -107,8 +108,12 @@ function Toolbar() {
         </div>
       )}
       <div className={s.field}>
+        {/* MultiCombobox ignores aria-label. */}
+        <span id={nsLabel} className="sr-only">
+          Namespaces
+        </span>
         <MultiCombobox
-          aria-label="Namespaces"
+          aria-labelledby={nsLabel}
           placeholder="All namespaces"
           width="auto"
           minWidth={22}
@@ -120,14 +125,7 @@ function Toolbar() {
         />
       </div>
       <div className={s.search}>
-        <Input
-          aria-label="Search"
-          prefix={<Icon name="search" />}
-          placeholder="Filter by name, workload or node"
-          value={st.search}
-          onChange={(e) => st.setSearch(e.currentTarget.value)}
-          width={36}
-        />
+        <SearchInput value={st.search} onCommit={st.setSearch} />
       </div>
       <div className={s.spacer} />
       {st.provider.demo && (
@@ -147,9 +145,48 @@ function Toolbar() {
         intervals={REFRESH_INTERVALS}
         onIntervalChanged={st.setRefreshInterval}
         onRefresh={st.refresh}
+        tooltip="Refresh"
         isLoading={st.loading}
       />
     </div>
+  );
+}
+
+/** Filters once typing pauses: redrawing thousands of pods on each letter would block the input. */
+function SearchInput({ value, onCommit }: { value: string; onCommit: (q: string) => void }) {
+  const [text, setText] = useState(value);
+  const [seen, setSeen] = useState(value);
+  const [sent, setSent] = useState<string>();
+  if (value !== seen) {
+    setSeen(value);
+    // Changed from elsewhere (Back, a link) rather than by this input.
+    if (value !== sent) {
+      setSent(undefined);
+      setText(value);
+    }
+  }
+  useEffect(() => {
+    if (text === value) {
+      return;
+    }
+    const t = setTimeout(() => {
+      setSent(text);
+      onCommit(text);
+    }, 200);
+    return () => clearTimeout(t);
+    // Only typing starts the timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
+
+  return (
+    <Input
+      aria-label="Search"
+      prefix={<Icon name="search" />}
+      placeholder="Filter by name, workload or node"
+      value={text}
+      onChange={(e) => setText(e.currentTarget.value)}
+      width={36}
+    />
   );
 }
 

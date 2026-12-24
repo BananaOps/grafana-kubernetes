@@ -21,6 +21,7 @@ No agent and no Kubernetes API access: everything is rebuilt from **kube-state-m
 - **Cluster map** — honeycomb of pods grouped by node / namespace / workload / zone, colored by status, CPU, memory or
   restarts; node map mode.
 - **Topology** — per namespace: Ingress → Service → Workload → Pods with links and path highlighting.
+- **Keyboard access** to every object: Tab between groups, arrow keys between pods, Enter to open.
 - **Explorer** — sortable tables of workloads, pods, nodes, services and ingresses.
 - **Detail drawer** — status, containers, requests/limits, placement, Grafana time series (CPU, memory, network),
   pod logs and Kubernetes events from Loki, links to Explore.
@@ -28,7 +29,8 @@ No agent and no Kubernetes API access: everything is rebuilt from **kube-state-m
   container restarts with their exit reason, stuck containers (CrashLoopBackOff, ImagePullBackOff…), ready replicas and
   Kubernetes events, with a "since the last rollout" summary. Rollouts are also drawn on the metric charts. Works
   from kube-state-metrics alone; Kubernetes events are added when the events query is configured.
-- Multi-cluster selector, namespace / text filters, auto refresh; every view and selection lives in the URL.
+- Multi-cluster selector, namespace / text filters, auto refresh; the view, its options and the open object (tab and
+  time range included) live in the URL.
 - **Demo mode** with a generated cluster, to try the app or develop without a cluster.
 
 ## Data requirements

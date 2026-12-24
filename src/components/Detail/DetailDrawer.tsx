@@ -1,16 +1,16 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { RADIUS } from '../Common/tokens';
 import { Drawer, Icon, Tab, TabsBar, useStyles2, useTheme2 } from '@grafana/ui';
-import { useCluster } from '../../hooks/useCluster';
+import { useCluster, useUrlParam } from '../../hooks/useCluster';
 import { ClusterSnapshot, IngressInfo, NodeInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../../types';
 import { healthColor } from '../../utils/colors';
-import { formatBytes, formatCores, formatPct, ratio, shortNode } from '../../utils/format';
-import { HealthDot, HealthPill, KeyValues, KindTag, Section, UsageBar } from '../Common/Common';
+import { formatBytes, formatCores, formatPct, plural, ratio, shortNode } from '../../utils/format';
+import { HealthDot, HealthPill, KeyValues, KindTag, Section, SectionLevel, UsageBar } from '../Common/Common';
 import { DataTable } from '../Common/DataTable';
 import { HexMap } from '../Map/HexMap';
-import { podColor, PodTooltip } from '../Map/mapping';
+import { podColor, podLabel, PodTooltip } from '../Map/mapping';
 import { testIds } from '../testIds';
 import { Charts } from './Charts';
 import { EventsView, LogsView } from './Logs';
@@ -24,7 +24,7 @@ export function DetailDrawer() {
   if (!selection || !snapshot) {
     return null;
   }
-  // Keyed so that the active tab resets when another object is selected.
+  // Keyed so that the state of the tabs resets when another object is selected.
   return (
     <DrawerContent
       key={`${selection.type}:${selection.id}`}
@@ -38,9 +38,15 @@ export function DetailDrawer() {
 function DrawerContent({ snapshot, type, id }: { snapshot: ClusterSnapshot; type: string; id: string }) {
   const styles = useStyles2(getStyles);
   const { select } = useCluster();
-  const [tab, setTab] = useState<TabId>('overview');
   const selection = { type, id };
   const resolved = resolve(snapshot, type, id);
+  const tabs = tabsOf(resolved?.type);
+  // A tab that this kind of object does not have falls back to the overview.
+  const [tab, setTab] = useUrlParam<TabId>(
+    'tab',
+    tabs.map(([t]) => t),
+    'overview'
+  );
   if (!resolved) {
     return (
       <Drawer title="Not found" onClose={() => select(undefined)} size="md">
@@ -50,17 +56,6 @@ function DrawerContent({ snapshot, type, id }: { snapshot: ClusterSnapshot; type
         </p>
       </Drawer>
     );
-  }
-
-  const tabs: Array<[TabId, string]> = [['overview', 'Overview']];
-  if (resolved.type === 'pod' || resolved.type === 'workload') {
-    tabs.push(['timeline', 'Timeline']);
-  }
-  if (resolved.type === 'pod' || resolved.type === 'node' || resolved.type === 'workload') {
-    tabs.push(['metrics', 'Metrics']);
-  }
-  if (resolved.type === 'pod') {
-    tabs.push(['logs', 'Logs'], ['events', 'Events']);
   }
 
   return (
@@ -81,7 +76,11 @@ function DrawerContent({ snapshot, type, id }: { snapshot: ClusterSnapshot; type
         <div className={styles.subtitle}>
           <Subtitle r={resolved} />
         </div>
-        {tab === 'overview' && <OverviewTab r={resolved} snap={snapshot} />}
+        {tab === 'overview' && (
+          <SectionLevel.Provider value="h3">
+            <OverviewTab r={resolved} snap={snapshot} />
+          </SectionLevel.Provider>
+        )}
         {tab === 'timeline' && resolved.type === 'pod' && <TimelineView subject={{ type: 'pod', pod: resolved.obj }} />}
         {tab === 'timeline' && resolved.type === 'workload' && (
           <TimelineView subject={{ type: 'workload', workload: resolved.obj }} />
@@ -98,6 +97,20 @@ function DrawerContent({ snapshot, type, id }: { snapshot: ClusterSnapshot; type
       </div>
     </Drawer>
   );
+}
+
+function tabsOf(type?: Resolved['type']): Array<[TabId, string]> {
+  const tabs: Array<[TabId, string]> = [['overview', 'Overview']];
+  if (type === 'pod' || type === 'workload') {
+    tabs.push(['timeline', 'Timeline']);
+  }
+  if (type === 'pod' || type === 'node' || type === 'workload') {
+    tabs.push(['metrics', 'Metrics']);
+  }
+  if (type === 'pod') {
+    tabs.push(['logs', 'Logs'], ['events', 'Events']);
+  }
+  return tabs;
 }
 
 type Resolved =
@@ -150,7 +163,7 @@ function DrawerTitle({ r }: { r: Resolved }) {
     <div className={s.title}>
       {health && <HealthDot health={health} size={12} />}
       <KindTag kind={kind as any} />
-      <h3 className={s.h3}>{r.obj.name}</h3>
+      <h2 className={s.name}>{r.obj.name}</h2>
     </div>
   );
 }
@@ -356,14 +369,17 @@ function NodeOverview({ node, snap }: { node: NodeInfo; snap: ClusterSnapshot })
       </div>
       <Section title={`Pods on this node (${pods.length})`}>
         <HexMap
+          plain
           radius={13}
           groups={[...new Set(pods.map((p) => p.namespace))].sort().map((ns) => ({
             key: ns,
+            name: `Pods in ${ns}`,
             title: ns,
             items: pods
               .filter((p) => p.namespace === ns)
               .map((p) => ({
                 id: p.id,
+                name: podLabel(p),
                 color: podColor(theme, p, 'health'),
                 tooltip: <PodTooltip pod={p} />,
                 onClick: () => select({ type: 'pod', id: p.id }),
@@ -393,7 +409,7 @@ function WorkloadOverview({ w, snap }: { w: WorkloadInfo; snap: ClusterSnapshot 
               ['Restarts', w.restarts],
               ['CPU', `${formatCores(w.usage.cpu)} used / ${formatCores(w.requests.cpu)} requested`],
               ['Memory', `${formatBytes(w.usage.memory)} used / ${formatBytes(w.requests.memory)} requested`],
-              ['Spread', `${nodes.length} node(s)`],
+              ['Spread', plural(nodes.length, 'node')],
             ]}
           />
         </Section>
@@ -419,7 +435,7 @@ function WorkloadOverview({ w, snap }: { w: WorkloadInfo; snap: ClusterSnapshot 
           onRowClick={(p) => select({ type: 'pod', id: p.id })}
           columns={[
             { id: 'h', header: '', render: (p) => <HealthDot health={p.health} />, width: 20 },
-            { id: 'name', header: 'Name', render: (p) => p.name },
+            { id: 'name', header: 'Name', opensRow: true, render: (p) => p.name },
             { id: 'status', header: 'Status', render: (p) => p.waitingReason ?? p.phase },
             { id: 'node', header: 'Node', render: (p) => shortNode(p.node) },
             { id: 'restarts', header: 'Restarts', align: 'right', render: (p) => p.restarts },
@@ -515,7 +531,7 @@ function IngressOverview({ ing, snap }: { ing: IngressInfo; snap: ClusterSnapsho
         columns={[
           { id: 'host', header: 'Host', render: (r) => r.host ?? '*' },
           { id: 'path', header: 'Path', render: (r) => r.path ?? '/' },
-          { id: 'svc', header: 'Service', render: (r) => `${r.service}:${r.port}` },
+          { id: 'svc', header: 'Service', opensRow: true, render: (r) => `${r.service}:${r.port}` },
         ]}
       />
     </Section>
@@ -529,7 +545,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     marginBottom: theme.spacing(1.5),
   }),
   title: css({ display: 'flex', alignItems: 'center', gap: theme.spacing(1), minWidth: 0 }),
-  h3: css({ margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+  name: css({
+    ...theme.typography.h3,
+    margin: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  }),
   crumbs: css({ display: 'inline-flex', alignItems: 'center', gap: theme.spacing(0.5), flexWrap: 'wrap' }),
   link: css({
     all: 'unset',
