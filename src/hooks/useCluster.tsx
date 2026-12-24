@@ -45,7 +45,8 @@ interface ClusterState {
   /** Sets or removes (undefined) URL parameters in one navigation */
   updateParams: (patch: UrlPatch, options?: { push?: boolean }) => void;
   selection?: Selection;
-  select: (s?: Selection) => void;
+  /** Opens an object, on one of the tabs of the drawer */
+  select: (s?: Selection, tab?: string) => void;
 }
 
 type UrlPatch = Record<string, string | undefined>;
@@ -96,8 +97,8 @@ export function ClusterProvider({ settings, children }: { settings: ResolvedSett
   const select = useCallback(
     // Opening an object adds a history entry, so that Back closes the drawer or
     // returns to the previous object. `tab` and `range` belong to the drawer.
-    (s?: Selection) =>
-      update({ sel: s ? `${s.type}:${s.id}` : undefined, tab: undefined, range: undefined }, { push: Boolean(s) }),
+    (s?: Selection, tab?: string) =>
+      update({ sel: s ? `${s.type}:${s.id}` : undefined, tab, range: undefined }, { push: Boolean(s) }),
     [update]
   );
   const setSearch = useCallback((q: string) => update({ q }), [update]);

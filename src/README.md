@@ -15,6 +15,8 @@ New Relic or Grafana Cloud.
 - **Topology**: per namespace, Ingress → Service → Workload → Pods with links; hover to highlight a path.
 - **GitOps**: Argo CD applications and Flux resources: sync, health, source, revision.
 - **Explorer**: sortable tables of workloads, pods, nodes, services and ingresses.
+- **Optimization**: requests and limits against 1 or 7 days of usage, with advised values and YAML to copy.
+- **Costs**: monthly estimate by namespace, workload and node, from OpenCost or from prices you enter.
 - **Detail drawer** on any object: status, containers, requests/limits, placement, CPU/memory/network charts, pod logs
   and Kubernetes events, with links to Explore.
 

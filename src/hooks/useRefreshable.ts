@@ -12,13 +12,23 @@ export interface Refreshable<T> {
  * automatic). The previous result stays visible while refreshing or when a
  * refresh fails; it is dropped when the key changes.
  */
-export function useRefreshable<T>(key: string, load: () => Promise<T>): Refreshable<T> | undefined {
+export function useRefreshable<T>(
+  key: string,
+  load: () => Promise<T>,
+  /** A refresh is skipped while the last successful result is younger (ms): for costly queries */
+  maxAge = 0
+): Refreshable<T> | undefined {
   const { provider, refreshTick } = useCluster();
   const [result, setResult] = useState<Refreshable<T> & { key: string }>();
   const started = useRef(0);
   const landed = useRef(0);
+  const fresh = useRef<{ key: string; provider: unknown; at: number }>(undefined);
 
   useEffect(() => {
+    const f = fresh.current;
+    if (maxAge && f?.key === key && f.provider === provider && Date.now() - f.at < maxAge) {
+      return;
+    }
     const id = ++started.current;
     // Drop answers older than the one displayed, rather than cancelling on every
     // refresh: queries slower than the refresh interval would never show up.
@@ -29,7 +39,12 @@ export function useRefreshable<T>(key: string, load: () => Promise<T>): Refresha
       }
     };
     load()
-      .then((data) => land(() => setResult({ key, data })))
+      .then((data) =>
+        land(() => {
+          fresh.current = { key, provider, at: Date.now() };
+          setResult({ key, data });
+        })
+      )
       .catch((e) =>
         land(() =>
           setResult((prev) => ({

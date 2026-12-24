@@ -17,6 +17,12 @@ export interface ResourceUsage {
   memory?: number;
 }
 
+/** Hourly price of one core and of one GiB of memory */
+export interface Price {
+  cpu: number;
+  memory: number;
+}
+
 export interface ContainerInfo {
   name: string;
   image?: string;
@@ -70,6 +76,8 @@ export interface NodeInfo {
   requests: ResourceUsage;
   usage: ResourceUsage;
   podCount: number;
+  /** From OpenCost, when it is installed */
+  price?: Price;
   health: Health;
 }
 
@@ -86,6 +94,24 @@ export interface WorkloadInfo {
   requests: ResourceUsage;
   restarts: number;
   health: Health;
+  /** Pods running the latest version (Deployment, StatefulSet, DaemonSet) */
+  updated?: number;
+  /** Pods on nodes where the DaemonSet should not run */
+  misscheduled?: number;
+  autoscaling?: { min?: number; max?: number };
+  cron?: CronInfo;
+  job?: { start?: number; end?: number; failed: boolean };
+}
+
+/** Times in milliseconds */
+export interface CronInfo {
+  schedule?: string;
+  suspended: boolean;
+  active: number;
+  lastRun?: number;
+  lastSuccess?: number;
+  /** The last run ended without success */
+  lastFailed: boolean;
 }
 
 export interface ServiceInfo {

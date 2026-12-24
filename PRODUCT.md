@@ -50,6 +50,9 @@ when the term alone does not tell a developer what happened.
 5. **Be honest about the data.** Distinguish inferred from observed, and missing from zero. Say which metric or setting
    is needed to fill a gap.
 
+6. **Metrics and logs only.** Every feature is built from Prometheus and Loki data. The Kubernetes API is never called: what
+   the metrics cannot tell is said, not fetched another way.
+
 ## Accessibility & Inclusion
 
 Match Grafana: rely on native `@grafana/ui` components and theme colors for contrast, focus and keyboard behavior, in

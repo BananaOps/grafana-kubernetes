@@ -79,6 +79,30 @@ export function snapshotQueries(scope: QueryScope): Record<string, string> {
     dsSpec: `max by (namespace, daemonset) (kube_daemonset_status_desired_number_scheduled${s()})`,
     dsReady: `max by (namespace, daemonset) (kube_daemonset_status_number_ready${s()})`,
 
+    deployUpdated: `max by (namespace, deployment) (kube_deployment_status_replicas_updated${s()})`,
+    stsUpdated: `max by (namespace, statefulset) (kube_statefulset_status_replicas_updated${s()})`,
+    dsUpdated: `max by (namespace, daemonset) (kube_daemonset_status_updated_number_scheduled${s()})`,
+    dsMisscheduled: `max by (namespace, daemonset) (kube_daemonset_status_number_misscheduled${s()})`,
+
+    // Autoscaling
+    hpaInfo: `max by (namespace, horizontalpodautoscaler, scaletargetref_kind, scaletargetref_name) (kube_horizontalpodautoscaler_info${s()})`,
+    hpaMin: `max by (namespace, horizontalpodautoscaler) (kube_horizontalpodautoscaler_spec_min_replicas${s()})`,
+    hpaMax: `max by (namespace, horizontalpodautoscaler) (kube_horizontalpodautoscaler_spec_max_replicas${s()})`,
+
+    // Jobs
+    cronInfo: `max by (namespace, cronjob, schedule) (kube_cronjob_info${s()})`,
+    cronSuspended: `max by (namespace, cronjob) (kube_cronjob_spec_suspend${s()}) == 1`,
+    cronActive: `max by (namespace, cronjob) (kube_cronjob_status_active${s()})`,
+    cronLastRun: `max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time${s()})`,
+    cronLastSuccess: `max by (namespace, cronjob) (kube_cronjob_status_last_successful_time${s()})`,
+    jobStart: `max by (namespace, job_name) (kube_job_status_start_time${s()})`,
+    jobEnd: `max by (namespace, job_name) (kube_job_status_completion_time${s()})`,
+    jobFailed: `max by (namespace, job_name) (kube_job_failed${s(['condition="true"'])}) == 1`,
+
+    // Prices, exported by OpenCost when it is installed
+    nodeCpuPrice: `max by (node) (node_cpu_hourly_cost${sel(scope, [], false)})`,
+    nodeMemPrice: `max by (node) (node_ram_hourly_cost${sel(scope, [], false)})`,
+
     // Networking
     svcInfo: `max by (namespace, service, cluster_ip) (kube_service_info${s()})`,
     svcType: `max by (namespace, service, type) (kube_service_spec_type${s()})`,
@@ -89,6 +113,37 @@ export function snapshotQueries(scope: QueryScope): Record<string, string> {
     // metrics, and Flux resources often come from a second kube-state-metrics.
     argoApps: `max by (namespace, exported_namespace, name, project, repo, dest_server, dest_namespace, sync_status, health_status, operation, phase, autosync_enabled) (argocd_app_info${sel(scope, [], false)})`,
     fluxObjects: `max by (namespace, exported_namespace, customresource_kind, name, ready, suspended, revision, url, source_name, chart_name, chart_app_version, chart_source_name, chart_ref_name) (gotk_resource_info${sel(scope, [`customresource_kind=~"${FLUX_KINDS.join('|')}"`], false)})`,
+  };
+}
+
+export type SizingWindow = '1d' | '7d';
+
+export interface SizingTarget {
+  /** Empty for the whole cluster */
+  namespaces: string[];
+  /** Limits the queries to the pods of one workload */
+  workload?: string;
+}
+
+/**
+ * Usage over a period, by pod and container. These read a lot of samples: they
+ * only run on demand, never with the snapshot.
+ */
+export function sizingQueries(scope: QueryScope, target: SizingTarget, window: SizingWindow): Record<string, string> {
+  const m = [
+    target.namespaces.length > 0 && `namespace=~"${target.namespaces.map(escapeRegex).join('|')}"`,
+    target.workload && `pod=~"${escapeRegex(target.workload)}-.+"`,
+  ].filter((x): x is string => Boolean(x));
+  const c = sel(scope, [...CADVISOR, ...m], false);
+  const by = 'by (namespace, pod, container)';
+  // A coarser step on long periods divides the work of the subquery; the rate covers the whole step.
+  const step = window === '1d' ? '5m' : '10m';
+  return {
+    cpuP95: `quantile_over_time(0.95, sum ${by} (rate(container_cpu_usage_seconds_total${c}[${step}]))[${window}:${step}])`,
+    memoryMax: `max ${by} (max_over_time(container_memory_working_set_bytes${c}[${window}]))`,
+    throttled: `sum ${by} (increase(container_cpu_cfs_throttled_periods_total${c}[${window}])) / (sum ${by} (increase(container_cpu_cfs_periods_total${c}[${window}])) > 0)`,
+    oomKilled: `max ${by} (max_over_time(kube_pod_container_status_last_terminated_reason${sel(scope, [...m, 'reason="OOMKilled"'])}[${window}])) > 0`,
+    since: `min ${by} (min_over_time(timestamp(container_memory_working_set_bytes${c})[${window}:1h]))`,
   };
 }
 

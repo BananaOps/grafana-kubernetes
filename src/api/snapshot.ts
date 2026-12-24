@@ -1,6 +1,7 @@
 import {
   ClusterSnapshot,
   ContainerInfo,
+  CronInfo,
   Health,
   IngressInfo,
   NodeInfo,
@@ -289,6 +290,13 @@ export function buildSnapshot(data: InstantResult, cluster?: string, warnings: s
       n.allocatable[labels.resource] = value;
     }
   }
+  for (const { labels, value } of rows(data, 'nodeCpuPrice')) {
+    const n = nodes.get(labels.node);
+    const memory = rows(data, 'nodeMemPrice').find((x) => x.labels.node === labels.node)?.value;
+    if (n && memory !== undefined && value + memory > 0) {
+      n.price = { cpu: value, memory };
+    }
+  }
   for (const p of pods.values()) {
     if (!p.node) {
       continue;
@@ -343,7 +351,55 @@ export function buildSnapshot(data: InstantResult, cluster?: string, warnings: s
       }
     }
   }
+  for (const [key, kind, label, field] of [
+    ['deployUpdated', 'Deployment', 'deployment', 'updated'],
+    ['stsUpdated', 'StatefulSet', 'statefulset', 'updated'],
+    ['dsUpdated', 'DaemonSet', 'daemonset', 'updated'],
+    ['dsMisscheduled', 'DaemonSet', 'daemonset', 'misscheduled'],
+  ] as const) {
+    for (const { labels, value } of rows(data, key)) {
+      const w = workloads.get(workloadKey(kind, labels.namespace, labels[label]));
+      if (w) {
+        w[field] = value;
+      }
+    }
+  }
+  const hpaBound = (key: string, l: Record<string, string>) =>
+    rows(data, key).find(
+      (x) => x.labels.namespace === l.namespace && x.labels.horizontalpodautoscaler === l.horizontalpodautoscaler
+    )?.value;
+  for (const { labels: l } of rows(data, 'hpaInfo')) {
+    const w = workloads.get(workloadKey(l.scaletargetref_kind, l.namespace, l.scaletargetref_name));
+    if (w) {
+      w.autoscaling = { min: hpaBound('hpaMin', l), max: hpaBound('hpaMax', l) };
+    }
+  }
   const hasSpec = new Set(workloads.keys());
+  // CronJobs exist between two runs, when they have no pods.
+  for (const { labels } of rows(data, 'cronInfo')) {
+    ensureWorkload('CronJob', labels.namespace, labels.cronjob).cron = {
+      schedule: labels.schedule || undefined,
+      suspended: false,
+      active: 0,
+      lastFailed: false,
+    };
+  }
+  const eachCron = (key: string, set: (c: CronInfo, value: number) => void) => {
+    for (const { labels, value } of rows(data, key)) {
+      const cron = workloads.get(workloadKey('CronJob', labels.namespace, labels.cronjob))?.cron;
+      if (cron) {
+        set(cron, value);
+      }
+    }
+  };
+  eachCron('cronSuspended', (c) => (c.suspended = true));
+  eachCron('cronActive', (c, v) => (c.active = v));
+  eachCron('cronLastRun', (c, v) => (c.lastRun = v * 1000));
+  eachCron('cronLastSuccess', (c, v) => (c.lastSuccess = v * 1000));
+  eachCron('cronInfo', (c) => {
+    // Without the metric of the last success (older kube-state-metrics), nothing is claimed.
+    c.lastFailed = !c.active && c.lastRun !== undefined && c.lastSuccess !== undefined && c.lastSuccess < c.lastRun;
+  });
   for (const p of pods.values()) {
     const kind: WorkloadKind = p.ownerKind ?? 'Pod';
     const name = p.ownerName ?? p.name;
@@ -359,6 +415,18 @@ export function buildSnapshot(data: InstantResult, cluster?: string, warnings: s
       }
     }
   }
+  const eachJob = (key: string, set: (j: NonNullable<WorkloadInfo['job']>, value: number) => void) => {
+    for (const { labels, value } of rows(data, key)) {
+      const w = workloads.get(workloadKey('Job', labels.namespace, labels.job_name));
+      if (w) {
+        w.job ??= { failed: false };
+        set(w.job, value);
+      }
+    }
+  };
+  eachJob('jobStart', (j, v) => (j.start = v * 1000));
+  eachJob('jobEnd', (j, v) => (j.end = v * 1000));
+  eachJob('jobFailed', (j) => (j.failed = true));
   for (const w of workloads.values()) {
     const podHealths = w.pods.map((id) => pods.get(id)!.health);
     let h: Health = 'ok';
@@ -370,6 +438,9 @@ export function buildSnapshot(data: InstantResult, cluster?: string, warnings: s
     // A broken pod degrades its workload, but never below "warning" if others are serving.
     const podsWorst = worstHealth(...podHealths);
     w.health = worstHealth(h, podsWorst === 'critical' ? 'warning' : podsWorst === 'unknown' ? 'ok' : podsWorst);
+    if (w.cron?.lastFailed || w.job?.failed) {
+      w.health = worstHealth(w.health, 'warning');
+    }
     w.pods.sort();
   }
 

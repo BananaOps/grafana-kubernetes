@@ -58,6 +58,38 @@ test.describe('Kubernetes Explorer pages', () => {
     await expect(gitops.getByText('Flux sources')).toBeHidden();
   });
 
+  test('optimization lists containers and opens the sizing of a workload', async ({ gotoPage, page }) => {
+    await gotoPage(`/${ROUTES.Optimization}?ns=catalog`);
+    const optimization = page.getByTestId(testIds.optimization.container);
+    const drawer = page.getByTestId(testIds.drawer.container);
+    await expect(optimization.getByRole('cell', { name: /Killed, out of memory/ })).toBeVisible();
+    await optimization.getByRole('button', { name: 'search', exact: true }).press('Enter');
+    await expect(page).toHaveURL(/tab=sizing/);
+    await expect(drawer.getByText(/^containers:/)).toBeVisible();
+    await page.goBack();
+    await optimization.getByRole('radio', { name: /^Oversized/ }).check({ force: true });
+    await expect(optimization.getByRole('cell', { name: /Killed, out of memory/ })).toHaveCount(0);
+  });
+
+  test('costs are shown by namespace, workload and node', async ({ gotoPage, page }) => {
+    await gotoPage(`/${ROUTES.Costs}`);
+    const costs = page.getByTestId(testIds.costs.container);
+    await expect(costs.getByRole('button', { name: 'shop', exact: true })).toBeVisible();
+    await costs.getByRole('radio', { name: /^Workloads/ }).check({ force: true });
+    await costs.getByRole('button', { name: 'payment', exact: true }).click();
+    await expect(page.getByTestId(testIds.drawer.container).getByText('Estimated cost')).toBeVisible();
+  });
+
+  test('explorer shows one kind of workload with its own columns', async ({ gotoPage, page }) => {
+    await gotoPage(`/${ROUTES.Explorer}?kind=CronJob`);
+    const explorer = page.getByTestId(testIds.explorer.container);
+    await expect(explorer.getByRole('columnheader', { name: 'Schedule' })).toBeVisible();
+    await expect(explorer.getByText('Last run failed')).toBeVisible();
+    await explorer.getByRole('radio', { name: /^DaemonSets/ }).check({ force: true });
+    await expect(explorer.getByRole('columnheader', { name: 'Nodes ready' })).toBeVisible();
+    await expect(explorer.getByRole('button', { name: 'payment', exact: true })).toHaveCount(0);
+  });
+
   test('map cells work with the keyboard', async ({ gotoPage, page }) => {
     await gotoPage(`/${ROUTES.Map}`);
     const group = page
@@ -132,6 +164,8 @@ test.describe('Kubernetes Explorer pages', () => {
         [ROUTES.Topology, testIds.topology.container],
         [ROUTES.GitOps, testIds.gitops.container],
         [ROUTES.Explorer, testIds.explorer.container],
+        [ROUTES.Optimization, testIds.optimization.container],
+        [ROUTES.Costs, testIds.costs.container],
       ]) {
         await gotoPage(`/${route}`);
         await expect(page.getByTestId(testId)).toBeVisible();

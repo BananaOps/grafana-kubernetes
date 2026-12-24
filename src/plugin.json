@@ -14,7 +14,9 @@
       "loki",
       "argocd",
       "flux",
-      "gitops"
+      "gitops",
+      "cost",
+      "rightsizing"
     ],
     "description": "Visual Kubernetes explorer for Grafana: cluster overview, honeycomb maps, topology and drill-down built from kube-state-metrics, cAdvisor and Loki.",
     "author": {
@@ -44,6 +46,14 @@
       {
         "name": "GitOps",
         "path": "img/screenshots/gitops.png"
+      },
+      {
+        "name": "Optimization",
+        "path": "img/screenshots/optimization.png"
+      },
+      {
+        "name": "Costs",
+        "path": "img/screenshots/costs.png"
       },
       {
         "name": "Pod metrics",
@@ -99,6 +109,22 @@
       "addToNav": true,
       "defaultNav": false,
       "icon": "list-ul"
+    },
+    {
+      "type": "page",
+      "name": "Optimization",
+      "path": "/a/%PLUGIN_ID%/optimization",
+      "addToNav": true,
+      "defaultNav": false,
+      "icon": "sliders-v-alt"
+    },
+    {
+      "type": "page",
+      "name": "Costs",
+      "path": "/a/%PLUGIN_ID%/costs",
+      "addToNav": true,
+      "defaultNav": false,
+      "icon": "dollar-alt"
     },
     {
       "type": "page",

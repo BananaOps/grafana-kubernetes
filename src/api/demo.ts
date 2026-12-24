@@ -385,6 +385,8 @@ export function demoInstantData(cluster = DEMO_CLUSTERS[0]): InstantResult {
     push('nodeAlloc', { node: n.name, resource: 'cpu' }, n.cpu - 0.1);
     push('nodeAlloc', { node: n.name, resource: 'memory' }, n.mem * 0.92);
     push('nodeAlloc', { node: n.name, resource: 'pods' }, 58);
+    push('nodeCpuPrice', { node: n.name }, n.type.startsWith('r') ? 0.036 : 0.0335);
+    push('nodeMemPrice', { node: n.name }, 0.0045);
   });
   const readyNodes = nodes.filter((n) => !n.notReady);
 
@@ -481,10 +483,21 @@ export function demoInstantData(cluster = DEMO_CLUSTERS[0]): InstantResult {
 
     if (app.kind === 'Deployment') {
       push('deployReady', { namespace: app.ns, deployment: app.name }, readyCount);
+      push('deployUpdated', { namespace: app.ns, deployment: app.name }, replicas);
     } else if (app.kind === 'StatefulSet') {
       push('stsReady', { namespace: app.ns, statefulset: app.name }, readyCount);
+      push('stsUpdated', { namespace: app.ns, statefulset: app.name }, replicas);
     } else if (app.kind === 'DaemonSet') {
       push('dsReady', { namespace: app.ns, daemonset: app.name }, readyCount);
+      push('dsUpdated', { namespace: app.ns, daemonset: app.name }, app.name === 'alloy' ? replicas - 1 : replicas);
+      push('dsMisscheduled', { namespace: app.ns, daemonset: app.name }, 0);
+    } else {
+      const k = { namespace: app.ns, cronjob: app.name };
+      const lastRun = Math.floor(Date.now() / 1000 / 3600) * 3600;
+      push('cronInfo', { ...k, schedule: '0 * * * *' });
+      push('cronActive', k, 0);
+      push('cronLastRun', k, lastRun);
+      push('cronLastSuccess', k, lastRun + 42);
     }
 
     if (app.service) {
@@ -510,7 +523,51 @@ export function demoInstantData(cluster = DEMO_CLUSTERS[0]): InstantResult {
       });
     }
   }
+  const hpa = { namespace: 'shop', horizontalpodautoscaler: 'frontend' };
+  push('hpaInfo', { ...hpa, scaletargetref_kind: 'Deployment', scaletargetref_name: 'frontend' });
+  push('hpaMin', hpa, 2);
+  push('hpaMax', hpa, 10);
+  // Between two runs: no pods.
+  const backup = { namespace: 'catalog', cronjob: 'postgres-backup' };
+  const midnight = Math.floor(Date.now() / 86400e3) * 86400;
+  push('cronInfo', { ...backup, schedule: '0 0 * * *' });
+  push('cronActive', backup, 0);
+  push('cronLastRun', backup, midnight);
+  push('cronLastSuccess', backup, midnight - 86100);
   demoGitOps(scale === 1).forEach(([key, labels]) => push(key, labels));
+  return out;
+}
+
+/** Usage over the period, in the form returned by sizingQueries. */
+export function demoSizing(pods: PodInfo[]): InstantResult {
+  const out: InstantResult = { cpuP95: [], memoryMax: [], throttled: [], oomKilled: [], since: [] };
+  const now = Date.now() / 1000;
+  for (const p of pods) {
+    // Same profile for all the pods of a workload.
+    const r = rng(hashOf(`${p.namespace}/${p.ownerName}`));
+    const cpuShare = 0.15 + r() * 0.75;
+    const memShare = 0.25 + r() * 0.7;
+    const days = p.ownerName === 'checkout' ? 0.2 : 7;
+    for (const c of p.containers) {
+      if (c.usage.cpu === undefined || c.usage.memory === undefined) {
+        continue;
+      }
+      const labels = { namespace: p.namespace, pod: p.name, container: c.name };
+      const oom = p.ownerName === 'search';
+      out.cpuP95.push({ labels, value: (c.requests.cpu ?? 0.1) * cpuShare });
+      out.memoryMax.push({
+        labels,
+        value: oom ? c.limits.memory! * 0.99 : (c.requests.memory ?? 64 * MiB) * memShare,
+      });
+      if (c.limits.cpu) {
+        out.throttled.push({ labels, value: p.ownerName === 'cart' ? 0.38 : 0.01 });
+      }
+      if (oom) {
+        out.oomKilled.push({ labels, value: 1 });
+      }
+      out.since.push({ labels, value: now - days * 86400 });
+    }
+  }
   return out;
 }
 
