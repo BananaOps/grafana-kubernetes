@@ -2,9 +2,10 @@ import React from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { RADIUS } from '../Common/tokens';
-import { Drawer, Icon, Tab, TabsBar, useStyles2, useTheme2 } from '@grafana/ui';
+import { Drawer, Icon, Tab, TabsBar, TextLink, useStyles2, useTheme2 } from '@grafana/ui';
 import { useCluster, useUrlParam } from '../../hooks/useCluster';
-import { ClusterSnapshot, IngressInfo, NodeInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../../types';
+import { isGitOpsApp, isLocalDestination } from '../../api/gitops';
+import { ClusterSnapshot, GitOpsObject, IngressInfo, NodeInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../../types';
 import { healthColor } from '../../utils/colors';
 import { formatBytes, formatCores, formatPct, plural, ratio, shortNode } from '../../utils/format';
 import { HealthDot, HealthPill, KeyValues, KindTag, Section, SectionLevel, UsageBar } from '../Common/Common';
@@ -118,7 +119,8 @@ type Resolved =
   | { type: 'node'; obj: NodeInfo }
   | { type: 'workload'; obj: WorkloadInfo }
   | { type: 'service'; obj: ServiceInfo }
-  | { type: 'ingress'; obj: IngressInfo };
+  | { type: 'ingress'; obj: IngressInfo }
+  | { type: 'gitops'; obj: GitOpsObject };
 
 function resolve(s: ClusterSnapshot, type: string, id: string): Resolved | undefined {
   switch (type) {
@@ -142,6 +144,10 @@ function resolve(s: ClusterSnapshot, type: string, id: string): Resolved | undef
       const obj = s.ingresses.find((x) => x.id === id);
       return obj && { type, obj };
     }
+    case 'gitops': {
+      const obj = s.gitops.find((x) => x.id === id);
+      return obj && { type, obj };
+    }
   }
   return undefined;
 }
@@ -153,7 +159,7 @@ function DrawerTitle({ r }: { r: Resolved }) {
       ? 'Pod'
       : r.type === 'node'
         ? 'Node'
-        : r.type === 'workload'
+        : r.type === 'workload' || r.type === 'gitops'
           ? r.obj.kind
           : r.type === 'service'
             ? 'Service'
@@ -217,6 +223,8 @@ function OverviewTab({ r, snap }: { r: Resolved; snap: ClusterSnapshot }) {
       return <ServiceOverview svc={r.obj} snap={snap} />;
     case 'ingress':
       return <IngressOverview ing={r.obj} snap={snap} />;
+    case 'gitops':
+      return <GitOpsOverview o={r.obj} snap={snap} />;
   }
 }
 
@@ -509,6 +517,85 @@ function ServiceOverview({ svc, snap }: { svc: ServiceInfo; snap: ClusterSnapsho
               <span className={s.hint}>{[...new Set(i.rules.map((r) => r.host))].join(', ')}</span>
             </button>
           ))}
+        </Section>
+      )}
+    </div>
+  );
+}
+
+function GitOpsOverview({ o, snap }: { o: GitOpsObject; snap: ClusterSnapshot }) {
+  const s = useStyles2(getStyles);
+  const { select } = useCluster();
+  const source = snap.gitops.find((x) => x.id === o.sourceId);
+  const usedBy = snap.gitops.filter((x) => x.sourceId === o.id);
+  const ns = isLocalDestination(o) ? o.destination?.namespace : undefined;
+  const workloads = ns ? snap.workloads.filter((w) => w.namespace === ns) : [];
+  const openObject = (x: GitOpsObject) => (
+    <button key={x.id} className={s.rowBtn} onClick={() => select({ type: 'gitops', id: x.id })}>
+      <HealthDot health={x.health} /> <KindTag kind={x.kind} /> {x.name}
+      <span className={s.hint}>{x.status}</span>
+    </button>
+  );
+  return (
+    <div className={s.stack}>
+      <div className={s.cols}>
+        <Section title="Status">
+          <KeyValues
+            items={[
+              ['Status', <HealthPill key="h" health={o.health} text={o.status} />],
+              ['Sync', o.sync],
+              ['Auto sync', o.autoSync === undefined ? undefined : o.autoSync ? 'on' : 'off'],
+              [
+                'Suspended',
+                o.suspended === undefined ? undefined : o.suspended ? 'yes, changes are not applied' : 'no',
+              ],
+              ['Project', o.project],
+            ]}
+          />
+        </Section>
+        <Section title={isGitOpsApp(o) ? 'Source' : 'Repository'}>
+          <KeyValues
+            items={[
+              [
+                o.source?.includes('/') ? 'URL' : 'Name',
+                o.source && /^https?:\/\//.test(o.source) ? (
+                  <TextLink key="u" href={o.source} external inline>
+                    {o.source}
+                  </TextLink>
+                ) : source ? undefined : (
+                  o.source
+                ),
+              ],
+              ['Chart', o.chart],
+              ['Revision', o.revision],
+              ['App version', o.appVersion],
+              ['Destination cluster', isLocalDestination(o) ? 'this cluster' : o.destination?.server],
+              ['Destination namespace', o.destination?.namespace],
+            ]}
+          />
+          {source && openObject(source)}
+          {o.tool === 'argocd' && <span className={s.hint}>Argo CD metrics do not include the revision.</span>}
+        </Section>
+      </div>
+      {!isGitOpsApp(o) && (
+        <Section title="Used by">
+          {usedBy.length ? usedBy.map(openObject) : <span className={s.hint}>No application found.</span>}
+        </Section>
+      )}
+      {ns && (
+        <Section title={`Workloads in ${ns}`}>
+          {workloads.map((w) => (
+            <button key={w.id} className={s.rowBtn} onClick={() => select({ type: 'workload', id: w.id })}>
+              <HealthDot health={w.health} /> <KindTag kind={w.kind} /> {w.name}
+              <span className={s.hint}>
+                {w.ready}/{w.desired} ready
+              </span>
+            </button>
+          ))}
+          <span className={s.hint}>
+            All workloads of the destination namespace: Argo CD metrics do not tell which ones belong to the
+            application.
+          </span>
         </Section>
       )}
     </div>

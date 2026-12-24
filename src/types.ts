@@ -109,6 +109,36 @@ export interface IngressInfo {
   rules: Array<{ host?: string; path?: string; service?: string; port?: string }>;
 }
 
+export type GitOpsKind =
+  'Application' | 'Kustomization' | 'HelmRelease' | 'GitRepository' | 'OCIRepository' | 'HelmRepository' | 'Bucket';
+
+/** Argo CD application, or Flux resource (applier or source). */
+export interface GitOpsObject {
+  /** kind/namespace/name */
+  id: string;
+  tool: 'argocd' | 'flux';
+  kind: GitOpsKind;
+  name: string;
+  namespace: string;
+  health: Health;
+  /** Reason of the health, in the words of the tool */
+  status: string;
+  /** Repository URL, or name of the Flux source */
+  source?: string;
+  /** Id of the Flux source, when it is known for sure */
+  sourceId?: string;
+  /** Argo CD only */
+  sync?: string;
+  project?: string;
+  autoSync?: boolean;
+  destination?: { server?: string; namespace?: string };
+  /** Flux only: Argo CD does not export revisions */
+  revision?: string;
+  suspended?: boolean;
+  chart?: string;
+  appVersion?: string;
+}
+
 export interface ClusterSnapshot {
   cluster?: string;
   fetchedAt: number;
@@ -117,13 +147,14 @@ export interface ClusterSnapshot {
   workloads: WorkloadInfo[];
   services: ServiceInfo[];
   ingresses: IngressInfo[];
+  gitops: GitOpsObject[];
   namespaces: string[];
   /** Non-fatal problems while loading (missing metric, failing query...) */
   warnings: string[];
 }
 
 export interface Selection {
-  type: 'pod' | 'node' | 'workload' | 'service' | 'ingress';
+  type: 'pod' | 'node' | 'workload' | 'service' | 'ingress' | 'gitops';
   id: string;
 }
 

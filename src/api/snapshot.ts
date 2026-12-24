@@ -12,6 +12,7 @@ import {
   WorkloadKind,
 } from '../types';
 import { InstantResult, InstantSample } from './ds';
+import { buildGitOps } from './gitops';
 
 /** Waiting reasons that mean the pod is broken, not just starting. */
 export const CRITICAL_REASONS = new Set([
@@ -469,6 +470,7 @@ export function buildSnapshot(data: InstantResult, cluster?: string, warnings: s
     workloads: [...workloads.values()].sort((a, b) => a.id.localeCompare(b.id)),
     services: [...services.values()].sort((a, b) => a.id.localeCompare(b.id)),
     ingresses: [...ingresses.values()].sort((a, b) => a.id.localeCompare(b.id)),
+    gitops: buildGitOps(data),
     namespaces: [...namespaces].sort(),
     warnings,
   };
@@ -488,11 +490,19 @@ export function filterSnapshot(s: ClusterSnapshot, namespaces: string[], search 
     (w) => nsOk(w.namespace) && (textOk(w.name) || w.pods.some((id) => podIds.has(id)))
   );
   const wIds = new Set(workloads.map((w) => w.id));
+  const gitops = s.gitops.filter(
+    (o) =>
+      (nsOk(o.namespace) || (o.destination?.namespace !== undefined && nsOk(o.destination.namespace))) &&
+      textOk(o.name, o.project, o.source, o.destination?.namespace)
+  );
+  // Sources stay with the applications that read from them.
+  const gitopsIds = new Set(gitops.flatMap((o) => [o.id, o.sourceId]));
   return {
     ...s,
     pods,
     workloads,
     services: s.services.filter((x) => nsOk(x.namespace) && (textOk(x.name) || x.targets.some((t) => wIds.has(t)))),
     ingresses: s.ingresses.filter((x) => nsOk(x.namespace) && (textOk(x.name, ...x.rules.map((r) => r.host)) || !q)),
+    gitops: s.gitops.filter((o) => gitopsIds.has(o.id)),
   };
 }

@@ -11,6 +11,8 @@ No agent and no Kubernetes API access: everything is rebuilt from **kube-state-m
 | ![Overview](docs/screenshots/overview.png)                   | ![Cluster map](docs/screenshots/cluster-map.png)                  |
 | **Topology**                                                 | **Pod drill-down**                                                |
 | ![Topology](docs/screenshots/topology.png)                   | ![Pod metrics](docs/screenshots/pod-metrics.png)                  |
+| **GitOps**                                                   |                                                                   |
+| ![GitOps](docs/screenshots/gitops.png)                       |                                                                   |
 | **Workload timeline**                                        | **Rollouts on the metrics**                                       |
 | ![Workload timeline](docs/screenshots/workload-timeline.png) | ![Rollouts on the metrics](docs/screenshots/workload-metrics.png) |
 
@@ -22,6 +24,8 @@ No agent and no Kubernetes API access: everything is rebuilt from **kube-state-m
   restarts; node map mode.
 - **Topology** — per namespace: Ingress → Service → Workload → Pods with links and path highlighting.
 - **Keyboard access** to every object: Tab between groups, arrow keys between pods, Enter to open.
+- **GitOps** — Argo CD applications (sync, health, repository, destination) and Flux Kustomizations, HelmReleases and
+  sources (readiness, suspended, revision), worst first.
 - **Explorer** — sortable tables of workloads, pods, nodes, services and ingresses.
 - **Detail drawer** — status, containers, requests/limits, placement, Grafana time series (CPU, memory, network),
   pod logs and Kubernetes events from Loki, links to Explore.
@@ -43,6 +47,8 @@ No agent and no Kubernetes API access: everything is rebuilt from **kube-state-m
 | cAdvisor (kubelet)                    | `container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`, `container_network_*`                                                                                                                                          | Usage, heat maps, charts                                                |
 | Loki, optional                        | streams labelled `namespace`, `pod` (configurable)                                                                                                                                                                                        | Pod logs                                                                |
 | kube-state-metrics, timeline          | `kube_replicaset_created`, `kube_pod_owner`, `kube_pod_created`, `kube_pod_container_status_restarts_total`, `kube_pod_container_status_last_terminated_reason`, `kube_pod_container_status_waiting_reason`, `kube_*_metadata_generation` | Timeline (rollouts, restarts, stuck containers)                         |
+| Argo CD, optional                     | `argocd_app_info` from the [application controller](https://argo-cd.readthedocs.io/en/stable/operator-manual/metrics/)                                                                                                                    | GitOps page                                                             |
+| kube-state-metrics, optional          | `gotk_resource_info`, with the [custom resource configuration of Flux](https://fluxcd.io/flux/monitoring/metrics/)                                                                                                                        | GitOps page                                                             |
 | Loki, optional                        | Kubernetes events (e.g. Alloy `loki.source.kubernetes_events`, JSON or logfmt)                                                                                                                                                            | Events tab, timeline                                                    |
 
 All series must share a cluster label (default `cluster`) to use the cluster selector; leave it empty for one cluster.
@@ -79,7 +85,7 @@ src/
   api/          datasource calls (/api/ds/query), PromQL, snapshot builder, demo data
   hooks/        shared cluster state (cluster, filters, selection) kept in the URL
   components/   hex map, detail drawer, charts (PanelRenderer), logs, tables, config page
-  pages/        Overview, ClusterMap, Topology, Explorer
+  pages/        Overview, ClusterMap, Topology, GitOps, Explorer
 ```
 
 The core is `src/api/snapshot.ts`: a pure function turning raw samples into nodes, pods, workloads, services and
@@ -90,3 +96,11 @@ ingresses, shared by the live and the demo providers and covered by unit tests.
 - Instant snapshot of the cluster: history is only available in the drawer charts.
 - Large clusters (several thousand pods) are fully loaded in the browser; filter by namespace if it gets slow.
 - Objects that kube-state-metrics does not expose (ConfigMaps, NetworkPolicies, CRDs…) are not shown.
+- GitOps: Argo CD metrics have no revision, and applications are listed on the cluster Argo CD runs on, even when they
+  deploy to another one. Neither tool's metrics tell which workloads an application owns.
+
+## Trademarks
+
+Kubernetes and the Kubernetes logo are trademarks of The Linux Foundation. This project is not affiliated with, sponsored
+or endorsed by The Linux Foundation, the CNCF or the Kubernetes project. Logo from the
+[CNCF artwork](https://github.com/cncf/artwork/tree/main/projects/kubernetes), unmodified.

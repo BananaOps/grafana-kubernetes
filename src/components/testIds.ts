@@ -7,6 +7,7 @@ export const testIds = {
   overview: { container: 'data-testid k8s-overview' },
   map: { container: 'data-testid k8s-map' },
   topology: { container: 'data-testid k8s-topology' },
+  gitops: { container: 'data-testid k8s-gitops' },
   explorer: { container: 'data-testid k8s-explorer' },
   drawer: { container: 'data-testid k8s-drawer' },
 };
