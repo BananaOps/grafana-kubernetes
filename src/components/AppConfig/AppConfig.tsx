@@ -27,6 +27,12 @@ const CHECKS: Check[] = [
   { label: 'kube-state-metrics: node labels (zone, pool)', expr: 'count(kube_node_labels)', required: false },
   { label: 'Argo CD: applications', expr: 'count(argocd_app_info)', required: false },
   { label: 'kube-state-metrics: Flux resources', expr: 'count(gotk_resource_info)', required: false },
+  {
+    label: 'cAdvisor: CPU throttling (optimization)',
+    expr: 'count(container_cpu_cfs_periods_total)',
+    required: false,
+  },
+  { label: 'OpenCost: node prices (costs)', expr: 'count(node_cpu_hourly_cost)', required: false },
 ];
 
 const AppConfig = ({ plugin }: AppConfigProps) => {
@@ -199,6 +205,36 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
         </Field>
       </FieldSet>
 
+      <FieldSet label="Costs">
+        <p className={s.hint}>
+          Cluster metrics do not contain prices. These are used for the nodes that OpenCost does not cover; leave them
+          empty to hide costs.
+        </p>
+        <Field label="CPU price" description="Price of one core for one hour.">
+          <PriceInput id="config-cpu-price" value={state.cpuHourPrice} onChange={(v) => set('cpuHourPrice', v)} />
+        </Field>
+        <Field label="Memory price" description="Price of one GiB for one hour.">
+          <PriceInput
+            id="config-memory-price"
+            value={state.memoryHourPrice}
+            onChange={(v) => set('memoryHourPrice', v)}
+          />
+        </Field>
+        <Field
+          label="Currency"
+          description="Code of the currency, such as USD or EUR. OpenCost prices are not converted."
+        >
+          <Input
+            id="config-currency"
+            width={12}
+            maxLength={3}
+            value={state.currency ?? ''}
+            onChange={(e) => set('currency', e.currentTarget.value.trim().toUpperCase())}
+            placeholder="USD"
+          />
+        </Field>
+      </FieldSet>
+
       <Button
         type="submit"
         data-testid={testIds.appConfig.submit}
@@ -210,10 +246,28 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
   );
 };
 
+function PriceInput({ id, value, onChange }: { id: string; value?: number; onChange: (v?: number) => void }) {
+  return (
+    <Input
+      id={id}
+      type="number"
+      min={0}
+      step="any"
+      width={20}
+      value={value ?? ''}
+      onChange={(e) => {
+        const v = e.currentTarget.valueAsNumber;
+        onChange(Number.isFinite(v) && v >= 0 ? v : undefined);
+      }}
+    />
+  );
+}
+
 export default AppConfig;
 
 const getStyles = (theme: GrafanaTheme2) => ({
   form: css({ maxWidth: 900 }),
+  hint: css({ color: theme.colors.text.secondary }),
   checks: css({ margin: 0, paddingLeft: theme.spacing(1), listStyle: 'none' }),
 });
 

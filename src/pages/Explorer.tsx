@@ -7,9 +7,10 @@ import { ClusterPage } from '../components/Common/ClusterPage';
 import { HealthPill, KindTag } from '../components/Common/Common';
 import { DataTable } from '../components/Common/DataTable';
 import { podRatio } from '../components/Map/mapping';
+import { WorkloadsTable } from './WorkloadsTable';
 import { testIds } from '../components/testIds';
 import { useCluster, useUrlParam } from '../hooks/useCluster';
-import { ClusterSnapshot, IngressInfo, NodeInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../types';
+import { ClusterSnapshot, IngressInfo, NodeInfo, PodInfo, ServiceInfo } from '../types';
 import { HEALTH_RANK } from '../utils/colors';
 import { formatBytes, formatCores, formatPct, ratio, shortNode } from '../utils/format';
 
@@ -40,73 +41,7 @@ function ExplorerBody({ snap }: { snap: ClusterSnapshot }) {
         ))}
       </TabsBar>
       <div className={s.content}>
-        {tab === 'workloads' && (
-          <DataTable<WorkloadInfo>
-            rows={snap.workloads}
-            rowKey={(w) => w.id}
-            onRowClick={(w) => select({ type: 'workload', id: w.id })}
-            defaultSort={{ id: 'health' }}
-            columns={[
-              {
-                id: 'health',
-                header: 'Status',
-                render: (w) => <HealthPill health={w.health} />,
-                sortValue: (w) => HEALTH_RANK[w.health],
-              },
-              { id: 'kind', header: 'Kind', render: (w) => <KindTag kind={w.kind} />, sortValue: (w) => w.kind },
-              {
-                id: 'name',
-                header: 'Name',
-                opensRow: true,
-                render: (w) => <strong>{w.name}</strong>,
-                sortValue: (w) => w.name,
-              },
-              { id: 'ns', header: 'Namespace', render: (w) => w.namespace, sortValue: (w) => w.namespace },
-              {
-                id: 'ready',
-                header: 'Ready',
-                align: 'right',
-                render: (w) => `${w.ready}/${w.desired}`,
-                sortValue: (w) => w.ready - w.desired,
-              },
-              {
-                id: 'cpu',
-                header: 'CPU',
-                align: 'right',
-                render: (w) => formatCores(w.usage.cpu),
-                sortValue: (w) => w.usage.cpu,
-              },
-              {
-                id: 'cpuReq',
-                header: 'CPU req.',
-                align: 'right',
-                render: (w) => formatCores(w.requests.cpu),
-                sortValue: (w) => w.requests.cpu,
-              },
-              {
-                id: 'mem',
-                header: 'Memory',
-                align: 'right',
-                render: (w) => formatBytes(w.usage.memory),
-                sortValue: (w) => w.usage.memory,
-              },
-              {
-                id: 'memReq',
-                header: 'Mem req.',
-                align: 'right',
-                render: (w) => formatBytes(w.requests.memory),
-                sortValue: (w) => w.requests.memory,
-              },
-              {
-                id: 'restarts',
-                header: 'Restarts',
-                align: 'right',
-                render: (w) => w.restarts,
-                sortValue: (w) => w.restarts,
-              },
-            ]}
-          />
-        )}
+        {tab === 'workloads' && <WorkloadsTable workloads={snap.workloads} />}
         {tab === 'pods' && (
           <DataTable<PodInfo>
             rows={snap.pods}

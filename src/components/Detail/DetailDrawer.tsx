@@ -4,10 +4,21 @@ import { GrafanaTheme2 } from '@grafana/data';
 import { RADIUS } from '../Common/tokens';
 import { Drawer, Icon, Tab, TabsBar, TextLink, useStyles2, useTheme2 } from '@grafana/ui';
 import { useCluster, useUrlParam } from '../../hooks/useCluster';
+import { createPricing, podCost } from '../../api/costs';
 import { isGitOpsApp, isLocalDestination } from '../../api/gitops';
 import { ClusterSnapshot, GitOpsObject, IngressInfo, NodeInfo, PodInfo, ServiceInfo, WorkloadInfo } from '../../types';
 import { healthColor } from '../../utils/colors';
-import { formatBytes, formatCores, formatPct, plural, ratio, shortNode } from '../../utils/format';
+import {
+  formatAgo,
+  formatBytes,
+  formatCores,
+  formatMoney,
+  formatPct,
+  plural,
+  ratio,
+  shortNode,
+  sumDefined,
+} from '../../utils/format';
 import { HealthDot, HealthPill, KeyValues, KindTag, Section, SectionLevel, UsageBar } from '../Common/Common';
 import { DataTable } from '../Common/DataTable';
 import { HexMap } from '../Map/HexMap';
@@ -15,9 +26,10 @@ import { podColor, podLabel, PodTooltip } from '../Map/mapping';
 import { testIds } from '../testIds';
 import { Charts } from './Charts';
 import { EventsView, LogsView } from './Logs';
+import { SizingView } from './Sizing';
 import { TimelineView } from './Timeline';
 
-type TabId = 'overview' | 'timeline' | 'metrics' | 'logs' | 'events';
+type TabId = 'overview' | 'timeline' | 'metrics' | 'sizing' | 'logs' | 'events';
 
 /** Side panel with everything known about the selected object. */
 export function DetailDrawer() {
@@ -91,6 +103,8 @@ function DrawerContent({ snapshot, type, id }: { snapshot: ClusterSnapshot; type
         {tab === 'metrics' && resolved.type === 'workload' && (
           <Charts target={{ type: 'workload', workload: resolved.obj }} />
         )}
+        {tab === 'sizing' && resolved.type === 'workload' && <SizingView workload={resolved.obj} snap={snapshot} />}
+        {tab === 'sizing' && resolved.type === 'pod' && <PodSizing pod={resolved.obj} snap={snapshot} />}
         {tab === 'logs' && resolved.type === 'pod' && <LogsView pod={resolved.obj} />}
         {tab === 'events' && resolved.type === 'pod' && (
           <EventsView namespace={resolved.obj.namespace} name={resolved.obj.name} />
@@ -100,6 +114,16 @@ function DrawerContent({ snapshot, type, id }: { snapshot: ClusterSnapshot; type
   );
 }
 
+/** Requests are set on the workload: the advice for a pod is the one of its owner. */
+function PodSizing({ pod, snap }: { pod: PodInfo; snap: ClusterSnapshot }) {
+  const s = useStyles2(getStyles);
+  const owner = snap.workloads.find((w) => w.pods.includes(pod.id));
+  if (!owner || owner.kind === 'Pod') {
+    return <p className={s.hint}>No advice for a standalone pod.</p>;
+  }
+  return <SizingView workload={owner} snap={snap} />;
+}
+
 function tabsOf(type?: Resolved['type']): Array<[TabId, string]> {
   const tabs: Array<[TabId, string]> = [['overview', 'Overview']];
   if (type === 'pod' || type === 'workload') {
@@ -107,6 +131,9 @@ function tabsOf(type?: Resolved['type']): Array<[TabId, string]> {
   }
   if (type === 'pod' || type === 'node' || type === 'workload') {
     tabs.push(['metrics', 'Metrics']);
+  }
+  if (type === 'pod' || type === 'workload') {
+    tabs.push(['sizing', 'Sizing']);
   }
   if (type === 'pod') {
     tabs.push(['logs', 'Logs'], ['events', 'Events']);
@@ -404,6 +431,9 @@ function WorkloadOverview({ w, snap }: { w: WorkloadInfo; snap: ClusterSnapshot 
   const theme = useTheme2();
   const { select } = useCluster();
   const pods = snap.pods.filter((p) => w.pods.includes(p.id));
+  const { settings } = useCluster();
+  const pricing = createPricing(snap, settings);
+  const cost = pricing.source && sumDefined(pods.map((p) => podCost(p, pricing)?.total));
   const services = snap.services.filter((x) => x.targets.includes(w.id));
   const nodes = [...new Set(pods.map((p) => p.node).filter(Boolean))] as string[];
   return (
@@ -418,6 +448,10 @@ function WorkloadOverview({ w, snap }: { w: WorkloadInfo; snap: ClusterSnapshot 
               ['CPU', `${formatCores(w.usage.cpu)} used / ${formatCores(w.requests.cpu)} requested`],
               ['Memory', `${formatBytes(w.usage.memory)} used / ${formatBytes(w.requests.memory)} requested`],
               ['Spread', plural(nodes.length, 'node')],
+              ['Autoscaling', w.autoscaling && `${w.autoscaling.min ?? 1} to ${w.autoscaling.max ?? '?'} replicas`],
+              ['Schedule', w.cron?.schedule],
+              ['Last run', w.cron?.lastRun && `${formatAgo(w.cron.lastRun)}${w.cron.lastFailed ? ', failed' : ''}`],
+              ['Estimated cost', cost ? `${formatMoney(cost, settings.currency)} per month` : undefined],
             ]}
           />
         </Section>

@@ -11,6 +11,8 @@ const ClusterMap = React.lazy(() => import('../../pages/ClusterMap'));
 const Topology = React.lazy(() => import('../../pages/Topology'));
 const GitOps = React.lazy(() => import('../../pages/GitOps'));
 const Explorer = React.lazy(() => import('../../pages/Explorer'));
+const Optimization = React.lazy(() => import('../../pages/Optimization'));
+const Costs = React.lazy(() => import('../../pages/Costs'));
 
 function App(props: AppRootProps<AppSettings>) {
   const settings = useMemo(() => resolveSettings(props.meta.jsonData), [props.meta.jsonData]);
@@ -23,6 +25,8 @@ function App(props: AppRootProps<AppSettings>) {
           <Route path={ROUTES.Topology} element={<Topology />} />
           <Route path={ROUTES.GitOps} element={<GitOps />} />
           <Route path={ROUTES.Explorer} element={<Explorer />} />
+          <Route path={ROUTES.Optimization} element={<Optimization />} />
+          <Route path={ROUTES.Costs} element={<Costs />} />
           <Route path="*" element={<Navigate to={ROUTES.Overview} replace />} />
         </Routes>
       </Suspense>

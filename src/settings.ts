@@ -16,15 +16,24 @@ export interface AppSettings {
   lokiEventsQuery?: string;
   /** Extra PromQL matchers appended to every query, e.g. job="kube-state-metrics" */
   extraMatchers?: string;
+  /** Price of one CPU core for one hour, used when OpenCost metrics are missing */
+  cpuHourPrice?: number;
+  /** Price of one GiB of memory for one hour */
+  memoryHourPrice?: number;
+  /** ISO 4217 code used to display costs */
+  currency?: string;
   /** Serve generated data instead of querying datasources (for demos and development) */
   demoMode?: boolean;
 }
 
-export const DEFAULT_SETTINGS: Required<Omit<AppSettings, 'prometheusUid' | 'lokiUid'>> = {
+export const DEFAULT_SETTINGS: Required<
+  Omit<AppSettings, 'prometheusUid' | 'lokiUid' | 'cpuHourPrice' | 'memoryHourPrice'>
+> = {
   clusterLabel: 'cluster',
   lokiPodSelector: '{namespace="$namespace", pod="$pod"}',
   lokiEventsQuery: '',
   extraMatchers: '',
+  currency: 'USD',
   demoMode: false,
 };
 

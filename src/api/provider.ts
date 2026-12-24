@@ -1,8 +1,8 @@
 import { DataFrame } from '@grafana/data';
 import { ResolvedSettings } from '../settings';
 import { ClusterSnapshot, LogLine, PodInfo, WorkloadInfo } from '../types';
-import { framesToLogLines, framesToSeries, lokiQuery, promInstant, promRange, RangeOptions } from './ds';
-import { DEMO_CLUSTERS, demoInstantData, demoLogs, demoSeries, demoTimelineInput } from './demo';
+import { framesToLogLines, framesToSeries, InstantResult, lokiQuery, promInstant, promRange, RangeOptions } from './ds';
+import { DEMO_CLUSTERS, demoInstantData, demoLogs, demoSeries, demoSizing, demoTimelineInput } from './demo';
 import {
   clusterListQuery,
   escapeLabelValue,
@@ -10,6 +10,9 @@ import {
   nodeSeriesQueries,
   podSeriesQueries,
   QueryScope,
+  sizingQueries,
+  SizingTarget,
+  SizingWindow,
   SeriesQuery,
   snapshotQueries,
   timelineQueries,
@@ -47,6 +50,12 @@ function subjectOf(subject: TimelineSubject) {
       };
 }
 
+export interface SizingData {
+  data: InstantResult;
+  warnings: string[];
+  fetchedAt: number;
+}
+
 export interface DataProvider {
   readonly demo: boolean;
   readonly hasLogs: boolean;
@@ -64,6 +73,8 @@ export interface DataProvider {
   getEvents(namespace: string, name: string, cluster: string | undefined, range: RangeOptions): Promise<LogLine[]>;
   /** Rollouts, restarts, stuck containers, ready replicas and Kubernetes events */
   getTimeline(subject: TimelineSubject, cluster: string | undefined, range: RangeOptions): Promise<TimelineResult>;
+  /** Usage over a period, see api/sizing.ts. Heavy queries: call it on demand. */
+  getSizing(target: SizingTarget, cluster: string | undefined, window: SizingWindow): Promise<SizingData>;
   /** LogQL that getLogs would run, for "open in Explore" links */
   logsQuery(pod: PodInfo, container: string | undefined, cluster: string | undefined, filter?: string): string;
 }
@@ -235,6 +246,16 @@ class LiveProvider implements DataProvider {
     });
     return { ...timeline, warnings };
   }
+
+  async getSizing(target: SizingTarget, cluster: string | undefined, window: SizingWindow): Promise<SizingData> {
+    const { data, errors } = await promInstant(this.promUid, sizingQueries(this.scope(cluster), target, window));
+    // Without usage there is nothing to show: report the failure rather than an empty page.
+    if (errors.cpuP95 && errors.memoryMax) {
+      throw new Error(errors.cpuP95);
+    }
+    const warnings = Object.entries(errors).map(([k, e]) => `Query "${k}" failed: ${e}`);
+    return { data, warnings, fetchedAt: Date.now() };
+  }
 }
 
 class DemoProvider implements DataProvider {
@@ -362,6 +383,12 @@ class DemoProvider implements DataProvider {
       range
     );
     return { ...buildTimeline(input), warnings: [] };
+  }
+
+  async getSizing(target: SizingTarget, cluster = DEMO_CLUSTERS[0]): Promise<SizingData> {
+    const snap = this.cache.get(cluster) ?? (await this.getSnapshot(cluster));
+    const pods = snap.pods.filter((p) => !target.namespaces.length || target.namespaces.includes(p.namespace));
+    return { data: demoSizing(pods), warnings: [], fetchedAt: Date.now() };
   }
 
   logsQuery(pod: PodInfo) {

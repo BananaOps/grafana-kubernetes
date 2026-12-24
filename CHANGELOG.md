@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Optimization page and Sizing tab of workloads and pods: requests and limits against 1 or 7 days of usage, containers
+  killed for memory, throttled or oversized, advised values and YAML to copy
+- Costs page: monthly estimate by namespace, workload and node, with prices from OpenCost or from the configuration
+- Explorer: one view per kind of workload (Deployments, StatefulSets, DaemonSets, CronJobs, Jobs) with its own columns:
+  pods up to date, autoscaling, uncovered nodes, schedule, last run and last success
+- CronJobs are listed between two runs, and flagged when the last run failed
 - GitOps page: Argo CD applications (sync, health, destination) and Flux Kustomizations, HelmReleases and sources
   (readiness, revision), worst first, with the workloads of the destination namespace. Needs `argocd_app_info` or
   `gotk_resource_info`

@@ -84,3 +84,21 @@ export function formatDuration(ms: number): string {
 export function shortNode(name?: string): string {
   return name ? name.split('.')[0] : '–';
 }
+
+/** 1234.5 -> "$1,235". Falls back to the code when the currency is unknown. */
+export function formatMoney(v: number | undefined, currency: string): string {
+  if (v === undefined || Number.isNaN(v)) {
+    return '–';
+  }
+  const digits = Math.abs(v) < 10 ? 2 : 0;
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(v);
+  } catch {
+    return `${v.toFixed(digits)} ${currency}`.trim();
+  }
+}

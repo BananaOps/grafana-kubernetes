@@ -9,6 +9,8 @@ export enum ROUTES {
   Topology = 'topology',
   GitOps = 'gitops',
   Explorer = 'explorer',
+  Optimization = 'optimization',
+  Costs = 'costs',
 }
 
 export const NAV: Array<{ route: ROUTES; text: string; icon: string }> = [
@@ -17,4 +19,6 @@ export const NAV: Array<{ route: ROUTES; text: string; icon: string }> = [
   { route: ROUTES.Topology, text: 'Topology', icon: 'sitemap' },
   { route: ROUTES.GitOps, text: 'GitOps', icon: 'code-branch' },
   { route: ROUTES.Explorer, text: 'Explorer', icon: 'list-ul' },
+  { route: ROUTES.Optimization, text: 'Optimization', icon: 'sliders-v-alt' },
+  { route: ROUTES.Costs, text: 'Costs', icon: 'dollar-alt' },
 ];
